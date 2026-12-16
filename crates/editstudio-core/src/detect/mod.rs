@@ -28,7 +28,7 @@ impl Candidate {
 }
 
 const ANALYSIS_EDGE: u32 = 1100;
-const MAX_AREA_FRACTION: f64 = 0.60;
+pub(crate) const MAX_AREA_FRACTION: f64 = 0.60;
 const MAX_CANDIDATES: usize = 220;
 const MAX_TOTAL: usize = 480;
 const DUPLICATE_IOU: f64 = 0.87;

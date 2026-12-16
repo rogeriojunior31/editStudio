@@ -96,7 +96,9 @@ impl Size {
 }
 
 /// Floating-point rectangle, used where layout edits produce sub-pixel positions.
-#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+/// Equality is fuzzy (see [`RectF::fuzzy_eq`]) so values that went through
+/// corner-form JSON still compare equal.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
 pub struct RectF {
     pub x: f64,
     pub y: f64,
@@ -107,6 +109,107 @@ pub struct RectF {
 impl RectF {
     pub const fn new(x: f64, y: f64, w: f64, h: f64) -> Self {
         Self { x, y, w, h }
+    }
+
+    /// From two corners.
+    pub fn from_corners(x1: f64, y1: f64, x2: f64, y2: f64) -> Self {
+        Self::new(x1, y1, x2 - x1, y2 - y1)
+    }
+
+    pub fn left(&self) -> f64 {
+        self.x
+    }
+
+    pub fn top(&self) -> f64 {
+        self.y
+    }
+
+    pub fn right(&self) -> f64 {
+        self.x + self.w
+    }
+
+    pub fn bottom(&self) -> f64 {
+        self.y + self.h
+    }
+
+    pub fn area(&self) -> f64 {
+        self.w * self.h
+    }
+
+    pub fn center(&self) -> (f64, f64) {
+        (self.x + self.w / 2.0, self.y + self.h / 2.0)
+    }
+
+    pub fn translated(&self, dx: f64, dy: f64) -> RectF {
+        RectF::new(self.x + dx, self.y + dy, self.w, self.h)
+    }
+
+    /// Zero width or height (or negative).
+    pub fn is_empty(&self) -> bool {
+        self.w <= 0.0 || self.h <= 0.0
+    }
+
+    /// Both width and height exactly zero (the "no rectangle" value).
+    pub fn is_null(&self) -> bool {
+        self.w == 0.0 && self.h == 0.0
+    }
+
+    /// Overlap, or the null rectangle when they do not overlap.
+    pub fn intersect(&self, o: &RectF) -> RectF {
+        if self.is_null() || o.is_null() {
+            return RectF::default();
+        }
+        let (l, r) = (self.left().max(o.left()), self.right().min(o.right()));
+        let (t, b) = (self.top().max(o.top()), self.bottom().min(o.bottom()));
+        if self.left() >= o.right() || o.left() >= self.right() || self.top() >= o.bottom() || o.top() >= self.bottom() {
+            return RectF::default();
+        }
+        RectF::new(l, t, r - l, b - t)
+    }
+
+    /// Bounding box of both; a null rectangle is ignored.
+    pub fn union(&self, o: &RectF) -> RectF {
+        if self.is_null() {
+            return *o;
+        }
+        if o.is_null() {
+            return *self;
+        }
+        RectF::from_corners(
+            self.left().min(o.left()),
+            self.top().min(o.top()),
+            self.right().max(o.right()),
+            self.bottom().max(o.bottom()),
+        )
+    }
+
+    /// Whether `o` lies fully inside (edges inclusive). False for null rectangles.
+    pub fn contains_rect(&self, o: &RectF) -> bool {
+        !self.is_null()
+            && !o.is_null()
+            && self.left() <= o.left()
+            && o.right() <= self.right()
+            && self.top() <= o.top()
+            && o.bottom() <= self.bottom()
+    }
+
+    /// Whether the point lies inside (right and bottom edges excluded).
+    pub fn contains_point(&self, x: f64, y: f64) -> bool {
+        x >= self.left() && x < self.right() && y >= self.top() && y < self.bottom()
+    }
+
+    /// Equality up to relative floating-point noise (1e-12).
+    pub fn fuzzy_eq(&self, o: &RectF) -> bool {
+        fn eq(a: f64, b: f64) -> bool {
+            (a - b).abs() * 1e12 <= a.abs().min(b.abs())
+        }
+        eq(self.x, o.x) && eq(self.y, o.y) && eq(self.w, o.w) && eq(self.h, o.h)
+    }
+}
+
+impl PartialEq for RectF {
+    fn eq(&self, other: &Self) -> bool {
+        self.fuzzy_eq(other)
     }
 }
 
