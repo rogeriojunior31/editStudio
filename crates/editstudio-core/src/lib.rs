@@ -8,6 +8,8 @@ pub mod layout;
 pub mod note;
 pub mod page;
 pub mod picker;
+pub mod project;
+pub mod review;
 pub mod target;
 
 pub use detect::{detect_blocks, detect_table_blocks, is_oversized_detection, Candidate};
@@ -15,7 +17,9 @@ pub use geometry::{Handle, Point, Rect, RectF, Size};
 pub use layout::{LayoutChange, LayoutError, LayoutGroup, LayoutMovement, LayoutPiece, LayoutState};
 pub use note::{History, Note, ParentLink, ParentState, Shape};
 pub use page::Page;
-pub use feedback::{export_review, FeedbackBundle, Review};
+pub use feedback::{export_review, FeedbackBundle};
+pub use project::{load_project, save_project, ProjectError};
+pub use review::Review;
 pub use picker::CandidatePicker;
 pub use target::Target;
 

@@ -16,6 +16,7 @@ use crate::geometry::{Rect, RectF, Size};
 use crate::layout::{layout_movements, render_layout, LayoutMovement, LayoutState};
 use crate::note::{timestamp, Note, ParentState, Shape};
 use crate::page::Page;
+use crate::review::{valid_page_id, Review};
 use crate::target::Target;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
@@ -25,17 +26,7 @@ use std::path::Path;
 
 pub const FORMAT: &str = "editstudio-feedback";
 pub const VERSION: u32 = 1;
-pub const MAX_PAGES: usize = 64;
-pub const MAX_COMMENT_CHARS: usize = 10_000;
-
-/// A set of pages reviewed together, plus comments about the whole set.
-#[derive(Debug, Clone, Default)]
-pub struct Review {
-    pub title: String,
-    /// Comments that apply across pages (shared components, global style).
-    pub notes: Vec<String>,
-    pub pages: Vec<Page>,
-}
+pub use crate::review::{MAX_COMMENT_CHARS, MAX_PAGES};
 
 /// A problem that blocks export, located precisely enough for a UI to point at it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -81,13 +72,6 @@ impl FeedbackBundle {
         std::fs::write(&tmp, text)?;
         std::fs::rename(tmp, dir.join("feedback.json"))
     }
-}
-
-fn valid_page_id(id: &str) -> bool {
-    !id.is_empty()
-        && id.len() <= 128
-        && !id.starts_with('.')
-        && id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
 }
 
 /// Everything that must be fixed before the review can be exported.

@@ -1,4 +1,5 @@
 use editstudio_core::feedback::*;
+use editstudio_core::Review;
 use editstudio_core::follow::classify_parent;
 use editstudio_core::layout::*;
 use editstudio_core::{Candidate, Note, Page, Point, Rect, RectF, Size, Target};

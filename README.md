@@ -10,7 +10,13 @@ Mark up screenshots and hand precise, visual feedback to an AI agent.
   - `note`: annotations (point, box, whole page) and undo/redo history
   - `layout`: layout editing: move/resize regions without duplicating
     pixels, movement history, rendering, minimal change export, JSON
-  - next: image sets and feedback export (JSON + images) for agents
+  - `follow`: notes follow the content they sit on as blocks move; box
+    notes inside a moved block become its children
+  - `page`, `review`: a page (screenshot, notes, layout) and a review of
+    up to 64 pages with review-level comments
+  - `feedback`: exports a review for agents, see [docs/FEEDBACK.md](docs/FEEDBACK.md)
+  - `project`: lossless project folder (`project.json` + `pages/<id>.png`)
+    to close a review and continue later
 
 ## Develop
 

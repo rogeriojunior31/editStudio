@@ -6,12 +6,12 @@ mod table;
 use crate::geometry::Rect;
 use crate::target::Target;
 use image::{imageops::FilterType, DynamicImage, RgbImage};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 pub use table::detect_table_blocks;
 
 /// A region the user can pick, with what it is and how it was found.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Candidate {
     pub bounds: Rect,
     pub target: Target,
