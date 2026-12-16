@@ -1,0 +1,19 @@
+[package]
+name = "editstudio-cli"
+description = "editStudio command line for agents: create reviews, wait for feedback, export"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "editstudio"
+path = "src/main.rs"
+
+[dependencies]
+editstudio-core = { path = "../editstudio-core" }
+clap = { version = "4", features = ["derive", "env"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+serde_json = "1"
+
+[dev-dependencies]
+editstudio-core = { path = "../editstudio-core" }

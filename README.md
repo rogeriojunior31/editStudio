@@ -17,6 +17,11 @@ Mark up screenshots and hand precise, visual feedback to an AI agent.
   - `feedback`: exports a review for agents, see [docs/FEEDBACK.md](docs/FEEDBACK.md)
   - `project`: lossless project folder (`project.json` + `pages/<id>.png`)
     to close a review and continue later
+  - `session`: the hand-off between an agent and the review UI
+- `crates/editstudio-cli`: the `editstudio` command agents run, see
+  [docs/AGENT-CLI.md](docs/AGENT-CLI.md)
+
+Building a review UI? Follow [docs/UI-PROTOCOL.md](docs/UI-PROTOCOL.md).
 
 ## Develop
 
