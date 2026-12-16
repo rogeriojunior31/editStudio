@@ -2,9 +2,15 @@
 
 pub mod detect;
 pub mod geometry;
+pub mod note;
+pub mod picker;
+pub mod target;
 
 pub use detect::{detect_blocks, detect_table_blocks, is_oversized_detection, Candidate};
-pub use geometry::Rect;
+pub use geometry::{Handle, Point, Rect, RectF, Size};
+pub use note::{History, Note, ParentLink, ParentState, Shape};
+pub use picker::CandidatePicker;
+pub use target::Target;
 
 /// Images larger than this many pixels are rejected by the heavier analyses.
 pub const MAX_PIXELS: i64 = 32_000_000;

@@ -4,22 +4,26 @@
 mod table;
 
 use crate::geometry::Rect;
+use crate::target::Target;
 use image::{imageops::FilterType, DynamicImage, RgbImage};
 use serde::Serialize;
 
 pub use table::detect_table_blocks;
 
-/// A proposed region. `method` is stable and machine-readable; `label` is display text.
+/// A region the user can pick, with what it is and how it was found.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Candidate {
     pub bounds: Rect,
-    pub method: String,
-    pub label: String,
+    pub target: Target,
 }
 
 impl Candidate {
+    pub fn new(bounds: Rect, target: Target) -> Self {
+        Self { bounds, target }
+    }
+
     pub(crate) fn vision(bounds: Rect, method: impl Into<String>, label: impl Into<String>) -> Self {
-        Self { bounds, method: method.into(), label: label.into() }
+        Self::new(bounds, Target::vision(method, label))
     }
 }
 

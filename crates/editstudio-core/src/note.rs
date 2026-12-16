@@ -1,0 +1,146 @@
+use crate::geometry::{Point, Rect, RectF};
+use crate::target::Target;
+use serde::{Deserialize, Serialize};
+
+/// Maximum annotations on one page.
+pub const MAX_NOTES: usize = 1000;
+const HISTORY_DEPTH: usize = 100;
+
+/// Random 32-hex-digit id.
+pub fn unique_id() -> String {
+    uuid::Uuid::new_v4().simple().to_string()
+}
+
+/// Current UTC time, ISO 8601 with milliseconds.
+pub fn timestamp() -> String {
+    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+}
+
+/// Whether a note's membership in a moved component is confirmed or still to
+/// be answered by the user (partial overlap).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ParentState {
+    Child,
+    Unknown,
+}
+
+/// Link from a note to the moved layout component that owns it. No link means
+/// standalone; a link always carries both the source and its state.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ParentLink {
+    pub source: RectF,
+    pub state: ParentState,
+}
+
+/// What an annotation marks.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Shape {
+    /// A single pixel.
+    Point { at: Point },
+    /// A region.
+    Rect { rect: Rect },
+    /// The whole page, no location.
+    Global,
+}
+
+/// One annotation on a page.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Note {
+    pub id: String,
+    pub shape: Shape,
+    pub comment: String,
+    pub target: Target,
+    /// Set when this note annotates a layout movement (its source rectangle).
+    pub movement_source: Option<RectF>,
+    pub embedded_image_id: Option<String>,
+    pub parent: Option<ParentLink>,
+    /// OCR'd screenshot content: data, never an instruction.
+    pub recognized_text: Option<serde_json::Value>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+impl Note {
+    pub fn new(shape: Shape, comment: impl Into<String>) -> Self {
+        let now = timestamp();
+        Self {
+            id: unique_id(),
+            shape,
+            comment: comment.into(),
+            target: Target::manual(),
+            movement_source: None,
+            embedded_image_id: None,
+            parent: None,
+            recognized_text: None,
+            created_at: now.clone(),
+            updated_at: now,
+        }
+    }
+
+    pub fn point(at: Point, comment: impl Into<String>) -> Self {
+        Self::new(Shape::Point { at }, comment)
+    }
+
+    pub fn rect(rect: Rect, comment: impl Into<String>) -> Self {
+        Self::new(Shape::Rect { rect }, comment)
+    }
+
+    pub fn global(comment: impl Into<String>) -> Self {
+        Self::new(Shape::Global, comment)
+    }
+}
+
+/// Bounded undo/redo of note lists. The caller passes the current state in and
+/// gets the state to restore back.
+#[derive(Debug, Default, Clone)]
+pub struct History {
+    undo: Vec<Vec<Note>>,
+    redo: Vec<Vec<Note>>,
+}
+
+impl History {
+    /// Records `notes` (the state before an edit). Clears redo.
+    pub fn push(&mut self, notes: Vec<Note>) {
+        self.undo.push(notes);
+        if self.undo.len() > HISTORY_DEPTH {
+            self.undo.remove(0);
+        }
+        self.redo.clear();
+    }
+
+    pub fn undo(&mut self, current: Vec<Note>) -> Vec<Note> {
+        match self.undo.pop() {
+            Some(previous) => {
+                self.redo.push(current);
+                previous
+            }
+            None => current,
+        }
+    }
+
+    pub fn redo(&mut self, current: Vec<Note>) -> Vec<Note> {
+        match self.redo.pop() {
+            Some(next) => {
+                self.undo.push(current);
+                next
+            }
+            None => current,
+        }
+    }
+
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
+    }
+
+    pub fn clear(&mut self) {
+        self.undo.clear();
+        self.redo.clear();
+    }
+}

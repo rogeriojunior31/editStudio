@@ -34,7 +34,7 @@ fn grid(w: u32, h: u32, r: Rect, columns: i32, rows: i32, bg: u32, ink: u32, str
 
 fn has(cs: &[Candidate], r: Rect, method: Option<&str>) -> bool {
     cs.iter().any(|c| {
-        method.map_or(true, |m| c.method == m)
+        method.map_or(true, |m| c.target.method == m)
             && (c.bounds.x - r.x).abs() <= 2
             && (c.bounds.y - r.y).abs() <= 2
             && (c.bounds.w - r.w).abs() <= 3
@@ -43,7 +43,7 @@ fn has(cs: &[Candidate], r: Rect, method: Option<&str>) -> bool {
 }
 
 fn count(cs: &[Candidate], method: &str) -> usize {
-    cs.iter().filter(|c| c.method == method).count()
+    cs.iter().filter(|c| c.target.method == method).count()
 }
 
 fn detect(img: RgbImage) -> Vec<Candidate> {
