@@ -21,6 +21,10 @@ Mark up screenshots and hand precise, visual feedback to an AI agent.
 - `crates/editstudio-cli`: the `editstudio` command agents run, see
   [docs/AGENT-CLI.md](docs/AGENT-CLI.md)
 
+- `skills/editstudio`: the agent skill that runs review rounds. Copy the
+  folder into your agent's skills directory (for Claude Code:
+  `~/.claude/skills/editstudio`).
+
 Building a review UI? Follow [docs/UI-PROTOCOL.md](docs/UI-PROTOCOL.md).
 
 ## Develop
