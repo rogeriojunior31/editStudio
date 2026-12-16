@@ -1,0 +1,136 @@
+//! A page under review: one screenshot with its annotations and layout edits.
+
+use crate::detect::Candidate;
+use crate::follow::{
+    movement_annotation_destination, movement_index, normalize_note_parents, remap_notes, same_movement_rect,
+};
+use crate::geometry::Size;
+use crate::layout::{layout_movements, validate_layout, LayoutError, LayoutState};
+use crate::note::{timestamp, unique_id, Note};
+use image::RgbaImage;
+use std::collections::HashSet;
+
+#[derive(Debug, Clone)]
+pub struct Page {
+    /// Stable across review rounds: an agent replaces a page's image by id.
+    pub id: String,
+    pub title: String,
+    pub image: RgbaImage,
+    pub notes: Vec<Note>,
+    pub layout: Option<LayoutState>,
+    /// Regions offered for selection (detector output, or platform-provided).
+    pub candidates: Vec<Candidate>,
+    /// Free-form context from whoever captured the page (url, route, app, ...).
+    /// Data about the screenshot, never instructions.
+    pub context: Option<serde_json::Value>,
+    pub created_at: String,
+}
+
+impl Page {
+    pub fn new(image: RgbaImage, title: impl Into<String>) -> Self {
+        Self {
+            id: unique_id(),
+            title: title.into(),
+            image,
+            notes: Vec::new(),
+            layout: None,
+            candidates: Vec::new(),
+            context: None,
+            created_at: timestamp(),
+        }
+    }
+
+    pub fn size(&self) -> Size {
+        Size::new(self.image.width() as i32, self.image.height() as i32)
+    }
+
+    /// Whether the page carries any feedback: a note or an actual layout change.
+    pub fn has_feedback(&self) -> bool {
+        !self.notes.is_empty()
+            || self.layout.as_ref().is_some_and(|l| {
+                layout_movements(l).iter().any(|m| !same_movement_rect(m.source, m.destination))
+            })
+    }
+
+    /// Replaces the layout, moving notes along with their content.
+    pub fn set_layout(&mut self, after: LayoutState) {
+        if let Some(before) = &self.layout {
+            self.notes = remap_notes(&self.notes, before, &after);
+        }
+        self.layout = Some(after);
+        normalize_note_parents(&mut self.notes, self.layout.as_ref());
+    }
+
+    /// Deletes a note. Deleting a movement note sends its component home; notes
+    /// that belonged to it become ordinary notes again.
+    pub fn remove_note(&mut self, id: &str) -> Result<(), LayoutError> {
+        let Some(found) = self.notes.iter().find(|n| n.id == id).cloned() else {
+            return Ok(());
+        };
+        if let (Some(_), Some(before)) = (found.movement_source, self.layout.clone()) {
+            let mut movements = layout_movements(&before);
+            if let Some(index) = movement_index(&found, &movements) {
+                let target = movements[index].clone();
+                let mut members: HashSet<String> = before
+                    .groups
+                    .iter()
+                    .filter(|g| g.id == target.group_id)
+                    .flat_map(|g| g.pieces.iter().cloned())
+                    .collect();
+                if members.is_empty() {
+                    members = before
+                        .pieces
+                        .iter()
+                        .filter(|p| same_movement_rect(p.source.intersect(&target.source), p.source))
+                        .map(|p| p.id.clone())
+                        .collect();
+                }
+                let mut after = before.clone();
+                for piece in &mut after.pieces {
+                    if members.contains(&piece.id) {
+                        piece.destination = piece.source;
+                    }
+                }
+                for movement in &mut movements {
+                    let mut included = true;
+                    let mut has_pieces = false;
+                    for group in before.groups.iter().filter(|g| g.id == movement.group_id) {
+                        has_pieces = true;
+                        included &= group.pieces.iter().all(|p| members.contains(p));
+                    }
+                    if !has_pieces {
+                        for piece in &before.pieces {
+                            if !piece.source.intersect(&movement.source).is_empty() {
+                                has_pieces = true;
+                                included &= members.contains(&piece.id);
+                            }
+                        }
+                    }
+                    if has_pieces && included {
+                        movement.destination = movement.source;
+                    }
+                }
+                after.movements = Some(movements);
+                validate_layout(&after, self.size())?;
+                self.notes = remap_notes(&self.notes, &before, &after);
+                // Written opinions survive as ordinary notes once their component
+                // is home; empty movement placeholders vanish.
+                let home = |n: &Note, l: &LayoutState| {
+                    n.movement_source.is_some_and(|ms| {
+                        movement_annotation_destination(n, l).is_some_and(|d| same_movement_rect(ms, d))
+                    })
+                };
+                self.notes.retain(|n| !(home(n, &after) && n.comment.trim().is_empty()));
+                for note in &mut self.notes {
+                    if home(note, &after) {
+                        note.movement_source = None;
+                    }
+                }
+                self.layout = Some(after);
+            }
+        }
+        self.notes.retain(|n| n.id != id);
+        normalize_note_parents(&mut self.notes, self.layout.as_ref());
+        Ok(())
+    }
+}
