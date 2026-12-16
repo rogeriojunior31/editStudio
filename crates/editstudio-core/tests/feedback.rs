@@ -1,0 +1,179 @@
+use editstudio_core::feedback::*;
+use editstudio_core::follow::classify_parent;
+use editstudio_core::layout::*;
+use editstudio_core::{Candidate, Note, Page, Point, Rect, RectF, Size, Target};
+use image::{Rgba, RgbaImage};
+use serde_json::{json, Value};
+
+fn rf(x: f64, y: f64, w: f64, h: f64) -> RectF {
+    RectF::new(x, y, w, h)
+}
+
+fn image() -> RgbaImage {
+    RgbaImage::from_fn(160, 120, |x, y| Rgba([(x * 13 % 256) as u8, (y * 17 % 256) as u8, 90, 255]))
+}
+
+fn page(id: &str) -> Page {
+    let mut p = Page::new(image(), id.to_uppercase());
+    p.id = id.into();
+    p
+}
+
+fn table() -> Vec<Candidate> {
+    [(10, 10, 30, 20, "Cell 1"), (40, 10, 30, 20, "Cell 2"), (10, 10, 60, 40, "Table")]
+        .iter()
+        .map(|&(x, y, w, h, l)| {
+            Candidate::new(Rect::new(x, y, w, h), Target::vision(format!("test-{}", l.len()), l))
+        })
+        .collect()
+}
+
+fn group(l: &LayoutState, label: &str) -> String {
+    l.groups.iter().find(|g| g.label == label).unwrap().id.clone()
+}
+
+fn export(review: &Review) -> FeedbackBundle {
+    export_review(review).expect("exportable")
+}
+
+#[test]
+fn notes_export_as_numbered_items_in_page_pixels() {
+    let mut home = page("home");
+    home.notes = vec![
+        Note::global("Too much whitespace overall"),
+        Note::point(Point::new(12, 34), "Wrong icon"),
+        Note::rect(Rect::new(10, 20, 30, 40), "Make this bold"),
+    ];
+    home.context = Some(json!({ "url": "http://localhost:3000/" }));
+    let review = Review { title: "Landing".into(), notes: vec!["Use the brand blue everywhere".into()], pages: vec![home, page("settings")] };
+    let bundle = export(&review);
+    let j = &bundle.json;
+    assert_eq!(j["format"], "editstudio-feedback");
+    assert_eq!(j["version"], 1);
+    assert_eq!(j["notes"], json!(["Use the brand blue everywhere"]));
+    assert_eq!(j["unchangedPages"], json!([{ "id": "settings", "title": "SETTINGS" }]));
+    let p = &j["pages"][0];
+    assert_eq!(p["id"], "home");
+    assert_eq!(p["size"], json!({ "w": 160, "h": 120 }));
+    assert_eq!(p["context"]["url"], "http://localhost:3000/");
+    assert_eq!(p["images"], json!({ "original": "pages/home/original.png" }));
+    assert_eq!(
+        p["items"],
+        json!([
+            { "n": 1, "kind": "page", "comment": "Too much whitespace overall" },
+            { "n": 2, "kind": "point", "at": { "x": 12, "y": 34 }, "comment": "Wrong icon" },
+            { "n": 3, "kind": "region", "rect": { "x": 10, "y": 20, "w": 30, "h": 40 }, "comment": "Make this bold" },
+        ])
+    );
+    // Only pages with feedback carry images; no result image without layout changes.
+    assert_eq!(bundle.files.keys().collect::<Vec<_>>(), ["pages/home/original.png"]);
+}
+
+#[test]
+fn moves_carry_from_to_scale_label_and_children_in_original_space() {
+    let mut p = page("home");
+    let mut l = create_layout(p.size(), &table()).unwrap();
+    let t = group(&l, "Table");
+    transform_layout_group(&mut l, &t, rf(80.0, 60.0, 60.0, 40.0)); // no scale
+    let c2 = group(&l, "Cell 2");
+    transform_layout_group(&mut l, &c2, rf(0.0, 90.0, 45.0, 30.0)); // scaled 1.5
+    p.layout = Some(l.clone());
+    let mut child = Note::rect(Rect::new(85, 65, 20, 10), "Tighten padding");
+    child.parent = classify_parent(Rect::new(85, 65, 20, 10), Some(&l));
+    let table_note =
+        Note { movement_source: Some(rf(10.0, 10.0, 60.0, 40.0)), ..Note::rect(Rect::new(80, 60, 60, 40), "Move the table down-right") };
+    p.notes = vec![child, table_note];
+    let bundle = export(&Review { title: "t".into(), notes: vec![], pages: vec![p] });
+    let items = &bundle.json["pages"][0]["items"];
+    assert_eq!(
+        items[0],
+        json!({
+            "n": 1, "kind": "move", "label": "Table",
+            "from": { "x": 10, "y": 10, "w": 60, "h": 40 },
+            "to": { "x": 80, "y": 60, "w": 60, "h": 40 },
+            "comment": "Move the table down-right",
+            "items": [{
+                "n": 2, "kind": "region",
+                "rect": { "x": 85, "y": 65, "w": 20, "h": 10 },
+                "original": { "x": 15, "y": 15, "w": 20, "h": 10 },
+                "comment": "Tighten padding"
+            }]
+        })
+    );
+    // A move nobody wrote about is still listed, numbered after the notes.
+    assert_eq!(
+        items[1],
+        json!({
+            "n": 3, "kind": "move", "label": "Cell 2",
+            "from": { "x": 40, "y": 10, "w": 30, "h": 20 },
+            "to": { "x": 0, "y": 90, "w": 45, "h": 30 },
+            "scale": { "x": 1.5, "y": 1.5 }
+        })
+    );
+    assert_eq!(items.as_array().unwrap().len(), 2);
+    assert_eq!(bundle.json["pages"][0]["images"]["result"], "pages/home/result.png");
+    assert!(bundle.files.contains_key("pages/home/result.png"));
+}
+
+#[test]
+fn detected_targets_are_described_but_manual_ones_are_not() {
+    let mut p = page("home");
+    let mut n = Note::rect(Rect::new(10, 10, 30, 20), "Cell");
+    n.target = Target::vision("table-cell", "Table cell");
+    p.notes = vec![n, Note::point(Point::new(1, 1), "x")];
+    let items = export(&Review { title: "t".into(), notes: vec![], pages: vec![p] }).json["pages"][0]["items"].clone();
+    assert_eq!(items[0]["target"], json!({ "label": "Table cell", "method": "table-cell", "source": "vision" }));
+    assert!(items[1].get("target").is_none());
+}
+
+#[test]
+fn export_is_blocked_with_precise_issues() {
+    let mut p = page("home");
+    let mut l = create_layout(p.size(), &table()).unwrap();
+    let t = group(&l, "Table");
+    transform_layout_group(&mut l, &t, rf(80.0, 60.0, 60.0, 40.0));
+    p.layout = Some(l.clone());
+    let blank = Note::point(Point::new(1, 1), "   ");
+    let mut unsure = Note::rect(Rect::new(70, 50, 30, 30), "half in, half out");
+    unsure.parent = classify_parent(Rect::new(70, 50, 30, 30), Some(&l));
+    p.notes = vec![blank.clone(), unsure.clone()];
+    let mut bad = page("bad/id");
+    bad.notes = vec![Note::global("ok")];
+    let err = export_review(&Review { title: "t".into(), notes: vec!["  ".into()], pages: vec![p, bad] }).unwrap_err();
+    let reasons: Vec<(&str, Option<&str>)> = err.0.iter().map(|i| (i.reason, i.note_id.as_deref())).collect();
+    assert!(reasons.contains(&("empty_review_note", None)));
+    assert!(reasons.contains(&("empty_comment", Some(blank.id.as_str()))));
+    assert!(reasons.contains(&("unconfirmed_parent", Some(unsure.id.as_str()))));
+    assert!(reasons.contains(&("invalid_page_id", None)));
+    assert!(export_review(&Review::default()).is_err());
+}
+
+#[test]
+fn bundle_writes_images_then_json() {
+    let mut p = page("home");
+    p.notes = vec![Note::global("hello")];
+    let bundle = export(&Review { title: "t".into(), notes: vec![], pages: vec![p] });
+    let dir = std::env::temp_dir().join(format!("editstudio-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    bundle.write_to(&dir).unwrap();
+    let json: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("feedback.json")).unwrap()).unwrap();
+    assert_eq!(json, bundle.json);
+    let decoded = image::open(dir.join("pages/home/original.png")).unwrap().to_rgba8();
+    assert_eq!(decoded, image());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn page_layout_changes_move_notes_along() {
+    let mut p = page("home");
+    let l = create_layout(p.size(), &table()).unwrap();
+    p.set_layout(l.clone());
+    p.notes = vec![Note::point(Point::new(20, 20), "on cell 1")];
+    let mut after = l.clone();
+    let c1 = group(&after, "Cell 1");
+    transform_layout_group(&mut after, &c1, rf(90.0, 70.0, 30.0, 20.0));
+    p.set_layout(after);
+    assert_eq!(p.notes[0].shape, editstudio_core::Shape::Point { at: Point::new(100, 80) });
+    assert!(p.has_feedback());
+    let _ = Size::new(0, 0);
+}

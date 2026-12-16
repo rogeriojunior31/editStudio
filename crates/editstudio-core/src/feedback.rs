@@ -1,0 +1,355 @@
+//! editStudio feedback format, version 1: what an agent reads after a review.
+//! See `docs/FEEDBACK.md` for the format specification.
+//!
+//! A bundle is a folder:
+//! ```text
+//! feedback.json
+//! pages/<page-id>/original.png   pages with feedback only
+//! pages/<page-id>/result.png     only when the layout changed
+//! ```
+
+use crate::follow::{
+    feedback_destination, feedback_rectangle, feedback_scale, movement_index, movement_markers,
+    normalize_note_parents, same_movement_rect, unconfirmed_parents,
+};
+use crate::geometry::{Rect, RectF, Size};
+use crate::layout::{layout_movements, render_layout, LayoutMovement, LayoutState};
+use crate::note::{timestamp, Note, ParentState, Shape};
+use crate::page::Page;
+use crate::target::Target;
+use serde_json::{json, Map, Value};
+use std::collections::BTreeMap;
+use std::fmt;
+use std::io::Cursor;
+use std::path::Path;
+
+pub const FORMAT: &str = "editstudio-feedback";
+pub const VERSION: u32 = 1;
+pub const MAX_PAGES: usize = 64;
+pub const MAX_COMMENT_CHARS: usize = 10_000;
+
+/// A set of pages reviewed together, plus comments about the whole set.
+#[derive(Debug, Clone, Default)]
+pub struct Review {
+    pub title: String,
+    /// Comments that apply across pages (shared components, global style).
+    pub notes: Vec<String>,
+    pub pages: Vec<Page>,
+}
+
+/// A problem that blocks export, located precisely enough for a UI to point at it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExportIssue {
+    pub page_id: Option<String>,
+    pub note_id: Option<String>,
+    pub reason: &'static str,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExportError(pub Vec<ExportIssue>);
+
+impl fmt::Display for ExportError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let reasons: Vec<&str> = self.0.iter().map(|i| i.reason).collect();
+        write!(f, "feedback cannot be exported: {}", reasons.join(", "))
+    }
+}
+
+impl std::error::Error for ExportError {}
+
+/// Encoded feedback: the JSON plus every file it references (relative paths).
+#[derive(Debug, Clone)]
+pub struct FeedbackBundle {
+    pub json: Value,
+    pub files: BTreeMap<String, Vec<u8>>,
+}
+
+impl FeedbackBundle {
+    /// Writes images first and `feedback.json` last, so a reader that sees the
+    /// JSON also sees every file it references.
+    pub fn write_to(&self, dir: &Path) -> std::io::Result<()> {
+        std::fs::create_dir_all(dir)?;
+        for (name, bytes) in &self.files {
+            let path = dir.join(name);
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            std::fs::write(path, bytes)?;
+        }
+        let text = serde_json::to_string_pretty(&self.json).map_err(std::io::Error::other)?;
+        let tmp = dir.join("feedback.json.tmp");
+        std::fs::write(&tmp, text)?;
+        std::fs::rename(tmp, dir.join("feedback.json"))
+    }
+}
+
+fn valid_page_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 128
+        && !id.starts_with('.')
+        && id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
+/// Everything that must be fixed before the review can be exported.
+pub fn validate_review(review: &Review) -> Vec<ExportIssue> {
+    let mut issues = Vec::new();
+    let mut add = |page: Option<&str>, note: Option<&str>, reason| {
+        issues.push(ExportIssue { page_id: page.map(str::to_owned), note_id: note.map(str::to_owned), reason })
+    };
+    if review.pages.is_empty() || review.pages.len() > MAX_PAGES {
+        add(None, None, "page_count");
+    }
+    for note in &review.notes {
+        if note.trim().is_empty() {
+            add(None, None, "empty_review_note");
+        } else if note.chars().count() > MAX_COMMENT_CHARS {
+            add(None, None, "review_note_too_long");
+        }
+    }
+    let mut ids = std::collections::HashSet::new();
+    for page in &review.pages {
+        let pid = Some(page.id.as_str());
+        if !valid_page_id(&page.id) || !ids.insert(&page.id) {
+            add(pid, None, "invalid_page_id");
+        }
+        for note in &page.notes {
+            let nid = Some(note.id.as_str());
+            let blank = note.comment.trim().is_empty();
+            // A move speaks for itself; every other note needs words.
+            if blank && note.movement_source.is_none() {
+                add(pid, nid, "empty_comment");
+            }
+            if note.comment.chars().count() > MAX_COMMENT_CHARS {
+                add(pid, nid, "comment_too_long");
+            }
+        }
+        for id in unconfirmed_parents(&page.notes, page.layout.as_ref()) {
+            add(pid, Some(id.as_str()), "unconfirmed_parent");
+        }
+    }
+    issues
+}
+
+fn rect_json(r: RectF) -> Value {
+    json!({ "x": r.x, "y": r.y, "w": r.w, "h": r.h })
+}
+
+fn int_rect_json(r: Rect) -> Value {
+    json!({ "x": r.x, "y": r.y, "w": r.w, "h": r.h })
+}
+
+/// Whole numbers print without a fraction (`10`, not `10.0`).
+fn tidy(value: Value) -> Value {
+    match value {
+        Value::Number(n) => match n.as_f64() {
+            Some(f) if f.fract() == 0.0 && f.abs() < 9e15 => Value::from(f as i64),
+            _ => Value::Number(n),
+        },
+        Value::Array(a) => Value::Array(a.into_iter().map(tidy).collect()),
+        Value::Object(o) => Value::Object(o.into_iter().map(|(k, v)| (k, tidy(v))).collect()),
+        other => other,
+    }
+}
+
+fn target_json(target: &Target) -> Option<Value> {
+    (*target != Target::manual()).then(|| {
+        let mut t = Map::new();
+        t.insert("label".into(), json!(target.label));
+        t.insert("method".into(), json!(target.method));
+        t.insert("source".into(), json!(target.source));
+        if let Some(c) = &target.control_type {
+            t.insert("controlType".into(), json!(c));
+        }
+        if let Some(a) = &target.automation_id {
+            t.insert("automationId".into(), json!(a));
+        }
+        Value::Object(t)
+    })
+}
+
+fn common(item: &mut Map<String, Value>, note: &Note) {
+    let comment = note.comment.trim();
+    if !comment.is_empty() {
+        item.insert("comment".into(), json!(comment));
+    }
+    if let Some(t) = target_json(&note.target) {
+        item.insert("target".into(), t);
+    }
+    if let Some(text) = &note.recognized_text {
+        item.insert("screenText".into(), text.clone());
+    }
+}
+
+/// Pixel `from`/`to` of a movement, with jitter removed; `scale` only when not 1.
+fn move_geometry(m: &LayoutMovement, size: Size) -> (RectF, RectF, Option<(f64, f64)>) {
+    let from = feedback_rectangle(m.source, size);
+    let to = feedback_destination(m.source, from, m.destination, size);
+    let (sx, sy) = (feedback_scale(to.w / from.w), feedback_scale(to.h / from.h));
+    (from, to, (sx != 1.0 || sy != 1.0).then_some((sx, sy)))
+}
+
+/// Maps a result-space rectangle back through a move, into original pixels.
+fn through_move(r: Rect, from: RectF, to: RectF) -> RectF {
+    let (fx, fy) = (from.w / to.w, from.h / to.h);
+    let x1 = from.x + (r.x as f64 - to.x) * fx;
+    let y1 = from.y + (r.y as f64 - to.y) * fy;
+    let x2 = from.x + (r.right() as f64 - to.x) * fx;
+    let y2 = from.y + (r.bottom() as f64 - to.y) * fy;
+    let (x1, y1) = (x1.round(), y1.round());
+    RectF::new(x1, y1, (x2.round() - x1).max(1.0), (y2.round() - y1).max(1.0))
+}
+
+fn group_label(layout: Option<&LayoutState>, m: &LayoutMovement) -> Option<String> {
+    layout?.groups.iter().find(|g| g.id == m.group_id).map(|g| g.label.clone())
+}
+
+fn page_items(page: &Page) -> Vec<Value> {
+    let size = page.size();
+    // Same order and numbering as the editor shows.
+    let mut notes = page.notes.clone();
+    normalize_note_parents(&mut notes, page.layout.as_ref());
+    let page = &Page { notes, ..page.clone() };
+    let movements = page.layout.as_ref().map(layout_movements).unwrap_or_default();
+    let markers = page.layout.as_ref().map(|l| movement_markers(l, &page.notes)).unwrap_or_default();
+    // Notes that describe a move are rendered as that move.
+    let move_of_note: BTreeMap<usize, &LayoutMovement> = page
+        .notes
+        .iter()
+        .enumerate()
+        .filter_map(|(i, n)| movement_index(n, &movements).map(|m| (i, &movements[m])))
+        .filter(|(_, m)| !same_movement_rect(m.source, m.destination))
+        .collect();
+
+    let mut items: Vec<Value> = Vec::new();
+    // Index into `items` of each open move, keyed by movement source key.
+    let mut open_moves: Vec<(RectF, usize, RectF, RectF)> = Vec::new();
+    for (i, note) in page.notes.iter().enumerate() {
+        let n = i + 1;
+        let mut item = Map::new();
+        item.insert("n".into(), json!(n));
+        if let Some(m) = move_of_note.get(&i) {
+            let (from, to, scale) = move_geometry(m, size);
+            item.insert("kind".into(), json!("move"));
+            item.insert("from".into(), rect_json(from));
+            item.insert("to".into(), rect_json(to));
+            if let Some((sx, sy)) = scale {
+                item.insert("scale".into(), json!({ "x": sx, "y": sy }));
+            }
+            if let Some(label) = group_label(page.layout.as_ref(), m) {
+                item.insert("label".into(), json!(label));
+            }
+            common(&mut item, note);
+            open_moves.push((m.source, items.len(), from, to));
+            items.push(Value::Object(item));
+            continue;
+        }
+        match note.shape {
+            Shape::Global => {
+                item.insert("kind".into(), json!("page"));
+            }
+            Shape::Point { at } => {
+                item.insert("kind".into(), json!("point"));
+                item.insert("at".into(), json!({ "x": at.x, "y": at.y }));
+            }
+            Shape::Rect { rect } => {
+                item.insert("kind".into(), json!("region"));
+                item.insert("rect".into(), int_rect_json(rect));
+            }
+        }
+        common(&mut item, note);
+        // A confirmed child sits inside its move's item, with original coordinates.
+        let parent = note.parent.filter(|p| p.state == ParentState::Child).and_then(|p| {
+            open_moves.iter().find(|(source, ..)| same_movement_rect(*source, p.source)).copied()
+        });
+        match (parent, note.shape) {
+            (Some((_, index, from, to)), Shape::Rect { rect }) => {
+                item.insert("original".into(), rect_json(through_move(rect, from, to)));
+                let children = items[index]
+                    .as_object_mut()
+                    .expect("move items are objects")
+                    .entry("items")
+                    .or_insert_with(|| json!([]));
+                children.as_array_mut().expect("items is an array").push(Value::Object(item));
+            }
+            _ => items.push(Value::Object(item)),
+        }
+    }
+    // Moves nobody wrote about still count: they are the request.
+    for marker in markers.iter().filter(|m| m.note_index.is_none()) {
+        let Some(m) = movements.iter().find(|m| m.source == marker.source) else { continue };
+        let (from, to, scale) = move_geometry(m, size);
+        let mut item = Map::new();
+        item.insert("n".into(), json!(marker.number));
+        item.insert("kind".into(), json!("move"));
+        item.insert("from".into(), rect_json(from));
+        item.insert("to".into(), rect_json(to));
+        if let Some((sx, sy)) = scale {
+            item.insert("scale".into(), json!({ "x": sx, "y": sy }));
+        }
+        if let Some(label) = group_label(page.layout.as_ref(), m) {
+            item.insert("label".into(), json!(label));
+        }
+        items.push(Value::Object(item));
+    }
+    items
+}
+
+fn png(image: &image::RgbaImage) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    image
+        .write_to(&mut Cursor::new(&mut bytes), image::ImageFormat::Png)
+        .expect("encoding a valid image to PNG in memory cannot fail");
+    bytes
+}
+
+/// Builds the feedback bundle for a review. Pages without feedback are listed
+/// in `unchangedPages` only, without images.
+pub fn export_review(review: &Review) -> Result<FeedbackBundle, ExportError> {
+    let issues = validate_review(review);
+    if !issues.is_empty() {
+        return Err(ExportError(issues));
+    }
+    let mut files = BTreeMap::new();
+    let mut pages = Vec::new();
+    let mut unchanged = Vec::new();
+    for page in &review.pages {
+        if !page.has_feedback() {
+            unchanged.push(json!({ "id": page.id, "title": page.title }));
+            continue;
+        }
+        let base = format!("pages/{}", page.id);
+        let original = format!("{base}/original.png");
+        files.insert(original.clone(), png(&page.image));
+        let mut images = Map::new();
+        images.insert("original".into(), json!(original));
+        let moved = page.layout.as_ref().is_some_and(|l| {
+            layout_movements(l).iter().any(|m| !same_movement_rect(m.source, m.destination))
+        });
+        if let (true, Some(layout)) = (moved, &page.layout) {
+            let result = format!("{base}/result.png");
+            files.insert(result.clone(), png(&render_layout(&page.image, layout)));
+            images.insert("result".into(), json!(result));
+        }
+        let mut entry = Map::new();
+        entry.insert("id".into(), json!(page.id));
+        entry.insert("title".into(), json!(page.title));
+        entry.insert("size".into(), json!({ "w": page.image.width(), "h": page.image.height() }));
+        entry.insert("images".into(), Value::Object(images));
+        if let Some(context) = &page.context {
+            entry.insert("context".into(), context.clone());
+        }
+        entry.insert("items".into(), Value::Array(page_items(page)));
+        pages.push(Value::Object(entry));
+    }
+    let notes: Vec<&str> = review.notes.iter().map(|n| n.trim()).collect();
+    let json = json!({
+        "format": FORMAT,
+        "version": VERSION,
+        "exportedAt": timestamp(),
+        "title": review.title,
+        "notes": notes,
+        "pages": pages,
+        "unchangedPages": unchanged,
+    });
+    Ok(FeedbackBundle { json: tidy(json), files })
+}
