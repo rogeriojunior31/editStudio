@@ -10,6 +10,7 @@ pub mod page;
 pub mod picker;
 pub mod project;
 pub mod review;
+pub mod session;
 pub mod target;
 
 pub use detect::{detect_blocks, detect_table_blocks, is_oversized_detection, Candidate};
