@@ -63,7 +63,7 @@ const en = {
   "smart.ready": "Smart select: on",
   "smart.unavailable": "Smart select: off (detected regions only)",
   "status.saved": "Saved",
-  "status.reloaded": "The agent updated this project.",
+  "status.reloaded": "The agent updated this project; undo starts again from here.",
   "status.zoom": "{z}%",
 } as const;
 

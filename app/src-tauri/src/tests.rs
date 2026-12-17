@@ -1,0 +1,153 @@
+//! The review window's operations against real project folders, as the
+//! frontend calls them (minus the webview).
+
+use super::*;
+use editstudio_core::project::update_project;
+use editstudio_core::session::start_session;
+use editstudio_core::Page;
+use image::{Rgba, RgbaImage};
+
+struct Dir(PathBuf);
+
+impl Dir {
+    fn new(name: &str) -> Dir {
+        let dir = std::env::temp_dir().join(format!("editstudio-app-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        Dir(dir)
+    }
+}
+
+impl Drop for Dir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// A page with a blue block on top and a red block below.
+fn project(dir: &Dir) -> PathBuf {
+    let image = RgbaImage::from_fn(300, 200, |x, y| match (x, y) {
+        (20..140, 20..60) => Rgba([40, 80, 200, 255]),
+        (20..140, 100..140) => Rgba([200, 50, 40, 255]),
+        _ => Rgba([250, 250, 250, 255]),
+    });
+    let mut page = Page::new(image, "Home");
+    page.id = "home".into();
+    let review = Review { title: "Test".into(), pages: vec![page], ..Default::default() };
+    let path = dir.0.join("project");
+    save_project(&review, &path).unwrap();
+    path
+}
+
+fn app() -> tauri::App<tauri::test::MockRuntime> {
+    tauri::test::mock_builder()
+        .manage(AppState::default())
+        .build(tauri::test::mock_context(tauri::test::noop_assets()))
+        .unwrap()
+}
+
+fn point(x: i32, y: i32) -> NewNote {
+    NewNote::Point { at: XY { x, y } }
+}
+
+fn rect(x: i32, y: i32, w: i32, h: i32) -> Box4 {
+    Box4 { x, y, w, h }
+}
+
+fn on_disk(path: &Path) -> Review {
+    load_project(path).unwrap()
+}
+
+fn note_count(path: &Path) -> usize {
+    on_disk(path).pages[0].notes.len()
+}
+
+#[test]
+fn notes_moves_undo_and_redo_are_saved_at_once() {
+    let dir = Dir::new("edits");
+    let path = project(&dir);
+    let app = app();
+    open_project(app.state(), path.clone()).unwrap();
+
+    add_note(app.state(), Some("home".into()), point(200, 180), "Too faint".into(), None).unwrap();
+    assert_eq!(note_count(&path), 1);
+
+    let moved = move_block(app.state(), "home".into(), rect(20, 20, 120, 40), rect(150, 20, 120, 40), None).unwrap();
+    assert_eq!(moved["result"]["note"]["kind"], "move");
+    assert!(on_disk(&path).pages[0].layout.is_some());
+    assert_eq!(note_count(&path), 2);
+
+    undo(app.state()).unwrap();
+    assert_eq!(note_count(&path), 1);
+    undo(app.state()).unwrap();
+    assert_eq!(note_count(&path), 0);
+    let back = redo(app.state()).unwrap();
+    assert_eq!(note_count(&path), 1);
+    assert_eq!(back["project"]["canRedo"], true);
+}
+
+#[test]
+fn a_box_half_over_a_moved_block_asks_whose_it_is() {
+    let dir = Dir::new("owner");
+    let path = project(&dir);
+    let app = app();
+    open_project(app.state(), path.clone()).unwrap();
+    move_block(app.state(), "home".into(), rect(20, 20, 120, 40), rect(150, 20, 120, 40), None).unwrap();
+
+    let half_over = || NewNote::Rect { rect: rect(120, 30, 60, 20) };
+    let asked = add_note(app.state(), Some("home".into()), half_over(), "Align this".into(), None).unwrap_err();
+    assert_eq!(asked["code"], "parent_unconfirmed");
+    assert_eq!(note_count(&path), 1, "nothing is saved until the person answers");
+
+    let answered = add_note(app.state(), Some("home".into()), half_over(), "Align this".into(), Some("child".into())).unwrap();
+    assert_eq!(answered["result"]["note"]["parent"]["state"], "child");
+    assert_eq!(note_count(&path), 2);
+}
+
+#[test]
+fn edits_made_while_the_agent_saved_keep_the_agents_work() {
+    let dir = Dir::new("agent");
+    let path = project(&dir);
+    let app = app();
+    open_project(app.state(), path.clone()).unwrap();
+    add_note(app.state(), Some("home".into()), point(10, 10), "Mine, first".into(), None).unwrap();
+
+    // The agent adds a note behind the window's back.
+    let agent = |text: &'static str| {
+        update_project(&path, |r| notes::add(r, Some("home"), Some(Spot::Point(Point::new(250, 150))), text, Ownership::Ask)).unwrap();
+    };
+    agent("From the agent");
+
+    let rebased = add_note(app.state(), Some("home".into()), point(30, 30), "Mine, second".into(), None).unwrap();
+    assert_eq!(rebased["reloaded"], true);
+    assert_eq!(rebased["project"]["canUndo"], false, "undo history from before the agent's change is dropped");
+    assert_eq!(note_count(&path), 3);
+
+    // Undo after another agent change must not replay an old snapshot over it.
+    add_note(app.state(), Some("home".into()), point(50, 50), "Mine, third".into(), None).unwrap();
+    agent("Agent again");
+    let undone = undo(app.state()).unwrap();
+    assert_eq!(undone["reloaded"], true);
+    let comments: Vec<String> = on_disk(&path).pages[0].notes.iter().map(|n| n.comment.clone()).collect();
+    assert_eq!(comments, ["Mine, first", "From the agent", "Mine, second", "Mine, third", "Agent again"]);
+}
+
+#[test]
+fn finish_hands_the_feedback_to_the_waiting_agent() {
+    let dir = Dir::new("finish");
+    let path = project(&dir);
+    let app = app();
+    open_project(app.state(), path.clone()).unwrap();
+
+    assert_eq!(finish(app.state()).unwrap_err()["code"], "no_open_session");
+
+    let output = dir.0.join("round-1");
+    start_session(&path, &output).unwrap();
+    add_note(app.state(), Some("home".into()), point(200, 180), "Too faint".into(), None).unwrap();
+    let done = finish(app.state()).unwrap();
+    assert_eq!(done["project"]["session"]["status"], "submitted");
+    assert!(output.join("feedback.json").is_file());
+    assert!(output.join("pages/home/annotated.png").is_file());
+
+    assert_eq!(finish(app.state()).unwrap_err()["code"], "no_open_session");
+}

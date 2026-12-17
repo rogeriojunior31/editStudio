@@ -124,26 +124,43 @@ fn load(dir: &Path) -> Result<Open, Value> {
     Ok(Open { dir: dir.to_path_buf(), review, ..Default::default() })
 }
 
+/// How a save went.
+enum Saved {
+    /// On top of what was loaded.
+    Plain,
+    /// The agent saved meanwhile: its project was reloaded and the edit applied on top.
+    /// Undo history no longer matches and is dropped.
+    Rebased(Value),
+}
+
 /// Saves; when the agent saved meanwhile, reloads and applies `again` on top.
-fn save(open: &mut Open, again: &dyn Fn(&mut Review) -> Outcome) -> Result<Value, Value> {
+fn save(open: &mut Open, again: Option<&dyn Fn(&mut Review) -> Outcome>) -> Result<Saved, Value> {
     match save_project(&open.review, &open.dir) {
         Ok(revision) => {
             open.review.revision = revision;
-            Ok(Value::Null)
+            Ok(Saved::Plain)
         }
         Err(ProjectError::Conflict { .. }) => {
             let mut fresh = load_project(&open.dir).map_err(|e| fail(e.into()))?;
-            let out = again(&mut fresh).map_err(fail)?;
-            fresh.revision = save_project(&fresh, &open.dir).map_err(|e| fail(e.into()))?;
+            let out = match again {
+                Some(again) => again(&mut fresh).map_err(fail)?,
+                None => Value::Null,
+            };
+            if again.is_some() {
+                fresh.revision = save_project(&fresh, &open.dir).map_err(|e| fail(e.into()))?;
+            }
             open.review = fresh;
-            Ok(out)
+            open.undo.clear();
+            open.redo.clear();
+            open.images.clear();
+            Ok(Saved::Rebased(out))
         }
         Err(e) => Err(fail(e.into())),
     }
 }
 
 /// Applies an edit, saves it, and records it for undo.
-fn edit(state: &State<AppState>, change: impl Fn(&mut Review) -> Outcome) -> Reply {
+fn edit(state: &AppState, change: impl Fn(&mut Review) -> Outcome) -> Reply {
     let mut guard = state.open.lock().unwrap();
     let open = guard.as_mut().ok_or_else(none_open)?;
     let before = Snapshot::of(&open.review);
@@ -154,16 +171,21 @@ fn edit(state: &State<AppState>, change: impl Fn(&mut Review) -> Outcome) -> Rep
             return Err(fail(f));
         }
     };
-    if let Err(e) = save(open, &change) {
-        before.restore(&mut open.review);
-        return Err(e);
+    match save(open, Some(&change)) {
+        Ok(Saved::Plain) => {
+            open.undo.push(before);
+            if open.undo.len() > UNDO_DEPTH {
+                open.undo.remove(0);
+            }
+            open.redo.clear();
+            Ok(json!({ "result": result, "project": view(open) }))
+        }
+        Ok(Saved::Rebased(result)) => Ok(json!({ "result": result, "project": view(open), "reloaded": true })),
+        Err(e) => {
+            before.restore(&mut open.review);
+            Err(e)
+        }
     }
-    open.undo.push(before);
-    if open.undo.len() > UNDO_DEPTH {
-        open.undo.remove(0);
-    }
-    open.redo.clear();
-    Ok(json!({ "result": result, "project": view(open) }))
 }
 
 #[tauri::command]
@@ -196,9 +218,12 @@ fn poll(state: State<AppState>) -> Reply {
         .and_then(|v| v["revision"].as_u64());
     let reloaded = on_disk.is_some_and(|r| r != open.review.revision);
     if reloaded {
+        // The agent changed the project: undo history no longer matches it.
         let fresh = load(&open.dir)?;
         open.review = fresh.review;
         open.images.clear();
+        open.undo.clear();
+        open.redo.clear();
     }
     Ok(json!({ "reloaded": reloaded, "project": view(open), "smart": state.smart.status() }))
 }
@@ -329,19 +354,26 @@ fn snap_rect(state: State<AppState>, page: String, rect: Box4) -> Reply {
     Ok(snapped.map_or(Value::Null, notes::rect_json))
 }
 
-fn step(state: &State<AppState>, back: bool) -> Reply {
+fn step(state: &AppState, back: bool) -> Reply {
     let mut guard = state.open.lock().unwrap();
     let open = guard.as_mut().ok_or_else(none_open)?;
     let (from, to) = if back { (&mut open.undo, &mut open.redo) } else { (&mut open.redo, &mut open.undo) };
     let Some(target) = from.pop() else { return Ok(json!({ "project": view(open) })) };
-    to.push(Snapshot::of(&open.review));
+    let current = Snapshot::of(&open.review);
+    to.push(current.clone());
     target.restore(&mut open.review);
-    let restore = |r: &mut Review| -> Outcome {
-        target.restore(r);
-        Ok(Value::Null)
-    };
-    save(open, &restore)?;
-    Ok(json!({ "project": view(open) }))
+    // Never replay an old snapshot over the agent's newer project.
+    match save(open, None) {
+        Ok(Saved::Plain) => Ok(json!({ "project": view(open) })),
+        Ok(Saved::Rebased(_)) => Ok(json!({ "project": view(open), "reloaded": true })),
+        Err(e) => {
+            let (from, to) = if back { (&mut open.undo, &mut open.redo) } else { (&mut open.redo, &mut open.undo) };
+            to.pop();
+            from.push(target);
+            current.restore(&mut open.review);
+            Err(e)
+        }
+    }
 }
 
 #[tauri::command]
@@ -412,6 +444,9 @@ fn page_image(app: &tauri::AppHandle, id: &str) -> Option<Vec<u8>> {
     open.images.insert(id.to_owned(), (key, bytes.clone()));
     Some(bytes)
 }
+
+#[cfg(test)]
+mod tests;
 
 pub fn run() {
     let launch = std::env::args_os().nth(1).map(PathBuf::from).map(|p| std::path::absolute(&p).unwrap_or(p));

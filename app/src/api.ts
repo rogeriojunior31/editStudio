@@ -64,7 +64,7 @@ export type NewNote =
   | { kind: "page" }
   | { kind: "review" };
 
-type Edit = { project: Project; result?: { note?: Note } };
+type Edit = { project: Project; result?: { note?: Note }; reloaded?: boolean };
 
 export const api = {
   launchPath: () => invoke<string | null>("launch_path"),

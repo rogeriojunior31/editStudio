@@ -129,10 +129,11 @@ export function App() {
     if (page && smart.state === "ready") api.preparePage(page.id).catch(() => undefined);
   }, [page?.id, page?.look, smart.state]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  async function run(call: Promise<{ project: Project }>): Promise<ApiError | null> {
+  async function run(call: Promise<{ project: Project; reloaded?: boolean }>): Promise<ApiError | null> {
     try {
       const r = await call;
       show(r.project);
+      if ("reloaded" in r && r.reloaded) flash(t("status.reloaded"));
       setIssues((i) => (i ? [] : i));
       return null;
     } catch (e) {
