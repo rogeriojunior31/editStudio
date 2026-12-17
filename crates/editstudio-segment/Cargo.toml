@@ -1,0 +1,15 @@
+[package]
+name = "editstudio-segment"
+description = "editStudio smart select: finds the object under a point with a local segmentation model"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+editstudio-core = { path = "../editstudio-core" }
+image = { version = "0.25", default-features = false, features = ["png"] }
+ndarray = "0.17"
+# Static ONNX Runtime from the prebuilt download; no DLLs to copy or ship.
+ort = { version = "=2.0.0-rc.12", default-features = false, features = ["std", "ndarray", "download-binaries", "tls-native", "api-24"] }
+sha2 = "0.10"
+ureq = "3"
