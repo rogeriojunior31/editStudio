@@ -1,0 +1,89 @@
+import { invoke } from "@tauri-apps/api/core";
+
+export type Rect = { x: number; y: number; w: number; h: number };
+export type XY = { x: number; y: number };
+
+export type Note = {
+  n: number;
+  id: string;
+  kind: "point" | "region" | "page" | "move";
+  at?: XY;
+  rect?: Rect;
+  from?: Rect;
+  comment?: string;
+  label?: string;
+  parent?: { state: "child" | "unconfirmed"; n: number | null };
+};
+
+export type Region = { rect: Rect; label: string };
+
+export type Page = {
+  id: string;
+  title: string;
+  size: { w: number; h: number };
+  pixelRatio: number;
+  notes: Note[];
+  regions: Region[];
+  hasFeedback: boolean;
+  look: string;
+};
+
+export type Session = {
+  status: "open" | "submitted" | "cancelled" | "expired";
+  waited: boolean;
+  output: string;
+} | null;
+
+export type Project = {
+  dir: string;
+  title: string;
+  revision: number;
+  reviewNotes: { id: string; comment: string }[];
+  pages: Page[];
+  session: Session;
+  canUndo: boolean;
+  canRedo: boolean;
+};
+
+export type ApiError = {
+  code: string;
+  message: string;
+  issues?: { reason: string; pageId: string | null; noteId: string | null }[];
+  project?: Project;
+};
+
+export type NewNote =
+  | { kind: "point"; at: XY }
+  | { kind: "rect"; rect: Rect }
+  | { kind: "region"; at: XY; level: number }
+  | { kind: "page" }
+  | { kind: "review" };
+
+type Edit = { project: Project; result?: { note?: Note } };
+
+export const api = {
+  launchPath: () => invoke<string | null>("launch_path"),
+  open: (path: string) => invoke<Project>("open_project", { path }),
+  poll: () => invoke<{ reloaded: boolean; project: Project }>("poll"),
+  addNote: (page: string | null, note: NewNote, comment: string, ownership?: "child" | "standalone") =>
+    invoke<Edit>("add_note", { page, note, comment, ownership: ownership ?? null }),
+  editNote: (page: string | null, id: string, comment: string) => invoke<Edit>("edit_note", { page, id, comment }),
+  removeNote: (page: string | null, id: string) => invoke<Edit>("remove_note", { page, id }),
+  moveBlock: (page: string, from: Rect, to: Rect) => invoke<Edit>("move_block", { page, from, to, comment: null }),
+  undo: () => invoke<Edit>("undo"),
+  redo: () => invoke<Edit>("redo"),
+  finish: () => invoke<{ output: string; project: Project }>("finish"),
+  cancel: () => invoke<Edit>("cancel"),
+};
+
+/** URL of a page image as it looks now (moves applied). */
+export function pageUrl(page: Page): string {
+  const windows = navigator.userAgent.includes("Windows");
+  const base = windows ? "http://page.localhost/" : "page://localhost/";
+  return `${base}${encodeURIComponent(page.id)}?v=${page.look}`;
+}
+
+export function asError(e: unknown): ApiError {
+  if (e && typeof e === "object" && "code" in e) return e as ApiError;
+  return { code: "unknown", message: String(e) };
+}

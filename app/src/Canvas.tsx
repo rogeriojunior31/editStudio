@@ -1,0 +1,450 @@
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { ApiError, NewNote, Note, Page, Rect, Region, XY } from "./api";
+import { pageUrl } from "./api";
+import { t } from "./i18n";
+
+export type Tool = "region" | "point" | "box" | "move";
+
+type View = { scale: number; ox: number; oy: number };
+
+type Pending = {
+  note: NewNote;
+  anchor: XY; // image coordinates the popover points at
+  label: string;
+  question?: { n: number | null };
+  error?: string;
+};
+
+type Mode =
+  | { type: "idle" }
+  | { type: "pan"; sx: number; sy: number; ox: number; oy: number }
+  | { type: "press"; at: XY; sx: number; sy: number }
+  | { type: "box"; a: XY; b: XY }
+  | { type: "drag"; from: Rect; start: XY; now: XY }
+  | { type: "resize"; rect: Rect; handle: string; start: XY; now: XY };
+
+type Props = {
+  page: Page;
+  tool: Tool;
+  selectedId: string | null;
+  fitSignal: number;
+  onSelect(id: string | null): void;
+  addNote(note: NewNote, comment: string, ownership?: "child" | "standalone"): Promise<ApiError | null>;
+  moveBlock(from: Rect, to: Rect): Promise<ApiError | null>;
+  onPointer(p: XY | null): void;
+  onZoom(z: number): void;
+};
+
+const HANDLES = ["nw", "n", "ne", "e", "se", "s", "sw", "w"] as const;
+const DRAG_THRESHOLD = 4;
+
+const contains = (r: Rect, p: XY) => p.x >= r.x && p.y >= r.y && p.x < r.x + r.w && p.y < r.y + r.h;
+const same = (a: Rect, b: Rect) => a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h;
+
+function fromCorners(a: XY, b: XY): Rect {
+  const x = Math.min(a.x, b.x);
+  const y = Math.min(a.y, b.y);
+  return { x, y, w: Math.abs(a.x - b.x), h: Math.abs(a.y - b.y) };
+}
+
+function clip(r: Rect, w: number, h: number): Rect {
+  const x = Math.max(0, r.x);
+  const y = Math.max(0, r.y);
+  return { x, y, w: Math.max(0, Math.min(w, r.x + r.w) - x), h: Math.max(0, Math.min(h, r.y + r.h) - y) };
+}
+
+function resized(r: Rect, handle: string, dx: number, dy: number): Rect {
+  let { x, y, w, h } = r;
+  if (handle.includes("w")) {
+    x += dx;
+    w -= dx;
+  }
+  if (handle.includes("e")) w += dx;
+  if (handle.includes("n")) {
+    y += dy;
+    h -= dy;
+  }
+  if (handle.includes("s")) h += dy;
+  if (w < 4) {
+    if (handle.includes("w")) x -= 4 - w;
+    w = 4;
+  }
+  if (h < 4) {
+    if (handle.includes("n")) y -= 4 - h;
+    h = 4;
+  }
+  return { x: Math.round(x), y: Math.round(y), w: Math.round(w), h: Math.round(h) };
+}
+
+function handlePoint(r: Rect, handle: string): XY {
+  const x = handle.includes("w") ? r.x : handle.includes("e") ? r.x + r.w : r.x + r.w / 2;
+  const y = handle.includes("n") ? r.y : handle.includes("s") ? r.y + r.h : r.y + r.h / 2;
+  return { x, y };
+}
+
+/** Regions under a point, smallest first (the wheel steps outwards). */
+function levelsAt(regions: Region[], p: XY): Region[] {
+  const out: Region[] = [];
+  for (const r of regions) if (contains(r.rect, p) && !out.some((o) => same(o.rect, r.rect))) out.push(r);
+  return out.sort((a, b) => a.rect.w * a.rect.h - b.rect.w * b.rect.h);
+}
+
+export function Canvas(props: Props) {
+  const { page, tool } = props;
+  const host = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState({ w: 0, h: 0 });
+  const [view, setView] = useState<View>({ scale: 1, ox: 0, oy: 0 });
+  const [pointer, setPointer] = useState<XY | null>(null);
+  const [level, setLevel] = useState(0);
+  const [mode, setMode] = useState<Mode>({ type: "idle" });
+  const [pending, setPending] = useState<Pending | null>(null);
+  const [comment, setComment] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [selRect, setSelRect] = useState<Rect | null>(null);
+  const [space, setSpace] = useState(false);
+
+  useLayoutEffect(() => {
+    const el = host.current!;
+    const ro = new ResizeObserver(() => setSize({ w: el.clientWidth, h: el.clientHeight }));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const fit = useCallback(() => {
+    if (!size.w) return;
+    const pad = 40;
+    const scale = Math.min((size.w - pad * 2) / page.size.w, (size.h - pad * 2) / page.size.h, 2);
+    setView({ scale, ox: (size.w - page.size.w * scale) / 2, oy: Math.max(pad, (size.h - page.size.h * scale) / 2) });
+  }, [size.w, size.h, page.size.w, page.size.h]);
+
+  // Fit on a new page, a new window size before any zoom, or on request.
+  useEffect(fit, [page.id, props.fitSignal, size.w > 0]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    setPending(null);
+    setSelRect(null);
+    setMode({ type: "idle" });
+  }, [page.id]);
+
+  useEffect(() => props.onZoom(Math.round(view.scale * page.pixelRatio * 100)), [view.scale, page.pixelRatio]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    const down = (e: KeyboardEvent) => {
+      if (e.code === "Space" && !(e.target instanceof HTMLTextAreaElement)) setSpace(true);
+      if (e.key === "Escape") {
+        setPending(null);
+        setSelRect(null);
+        setMode({ type: "idle" });
+      }
+    };
+    const up = (e: KeyboardEvent) => e.code === "Space" && setSpace(false);
+    window.addEventListener("keydown", down);
+    window.addEventListener("keyup", up);
+    return () => {
+      window.removeEventListener("keydown", down);
+      window.removeEventListener("keyup", up);
+    };
+  }, []);
+
+  const toImage = (cx: number, cy: number): XY => {
+    const r = host.current!.getBoundingClientRect();
+    return { x: Math.floor((cx - r.left - view.ox) / view.scale), y: Math.floor((cy - r.top - view.oy) / view.scale) };
+  };
+  const sx = (x: number) => view.ox + x * view.scale;
+  const sy = (y: number) => view.oy + y * view.scale;
+  const inside = (p: XY) => p.x >= 0 && p.y >= 0 && p.x < page.size.w && p.y < page.size.h;
+
+  const levels = useMemo(() => (pointer && inside(pointer) ? levelsAt(page.regions, pointer) : []), [pointer, page.regions]); // eslint-disable-line react-hooks/exhaustive-deps
+  const hovered = levels.length ? levels[Math.min(level, levels.length - 1)] : null;
+  const picking = (tool === "region" || tool === "move") && mode.type === "idle" && !pending;
+
+  function open(note: NewNote, anchor: XY, label: string) {
+    setPending({ note, anchor, label });
+    setComment("");
+  }
+
+  async function submit(ownership?: "child" | "standalone") {
+    if (!pending || busy) return;
+    setBusy(true);
+    const error = await props.addNote(pending.note, comment, ownership);
+    setBusy(false);
+    if (!error) {
+      setPending(null);
+      return;
+    }
+    if (error.code === "parent_unconfirmed") {
+      const overlapping = page.notes.find((n) => n.kind === "move");
+      setPending({ ...pending, question: { n: overlapping?.n ?? null }, error: undefined });
+    } else setPending({ ...pending, error: error.message });
+  }
+
+  function onPointerDown(e: React.PointerEvent) {
+    if (pending) return;
+    host.current!.setPointerCapture(e.pointerId);
+    host.current!.focus();
+    if (e.button === 1 || space) {
+      setMode({ type: "pan", sx: e.clientX, sy: e.clientY, ox: view.ox, oy: view.oy });
+      return;
+    }
+    if (e.button !== 0) return;
+    const p = toImage(e.clientX, e.clientY);
+    if (tool === "move") {
+      const target = hovered?.rect ?? null;
+      if (target && inside(p)) {
+        setSelRect(target);
+        setMode({ type: "drag", from: target, start: p, now: p });
+      } else setSelRect(null);
+      return;
+    }
+    if (!inside(p)) {
+      props.onSelect(null);
+      return;
+    }
+    if (tool === "point") open({ kind: "point", at: p }, p, t("kind.point"));
+    else if (tool === "box") setMode({ type: "box", a: p, b: p });
+    else setMode({ type: "press", at: p, sx: e.clientX, sy: e.clientY });
+  }
+
+  function onHandleDown(e: React.PointerEvent, handle: string) {
+    if (!selRect) return;
+    e.stopPropagation();
+    host.current!.setPointerCapture(e.pointerId);
+    const p = toImage(e.clientX, e.clientY);
+    setMode({ type: "resize", rect: selRect, handle, start: p, now: p });
+  }
+
+  function onPointerMove(e: React.PointerEvent) {
+    const p = toImage(e.clientX, e.clientY);
+    setPointer(p);
+    props.onPointer(inside(p) ? p : null);
+    switch (mode.type) {
+      case "pan":
+        setView((v) => ({ ...v, ox: mode.ox + e.clientX - mode.sx, oy: mode.oy + e.clientY - mode.sy }));
+        break;
+      case "press":
+        if (Math.hypot(e.clientX - mode.sx, e.clientY - mode.sy) > DRAG_THRESHOLD) setMode({ type: "box", a: mode.at, b: p });
+        break;
+      case "box":
+        setMode({ ...mode, b: p });
+        break;
+      case "drag":
+      case "resize":
+        setMode({ ...mode, now: p });
+        break;
+    }
+  }
+
+  async function onPointerUp(e: React.PointerEvent) {
+    if (host.current!.hasPointerCapture(e.pointerId)) host.current!.releasePointerCapture(e.pointerId);
+    const m = mode;
+    setMode({ type: "idle" });
+    if (m.type === "press") {
+      if (hovered) open({ kind: "region", at: m.at, level: Math.min(level, levels.length - 1) + 1 }, { x: hovered.rect.x, y: hovered.rect.y }, hovered.label);
+      else open({ kind: "point", at: m.at }, m.at, t("kind.point"));
+    } else if (m.type === "box") {
+      const r = clip(fromCorners(m.a, m.b), page.size.w, page.size.h);
+      if (r.w >= 4 && r.h >= 4) open({ kind: "rect", rect: r }, { x: r.x, y: r.y }, t("kind.region"));
+    } else if (m.type === "drag") {
+      const dx = m.now.x - m.start.x;
+      const dy = m.now.y - m.start.y;
+      if (dx || dy) {
+        const to = { ...m.from, x: m.from.x + dx, y: m.from.y + dy };
+        const error = await props.moveBlock(m.from, to);
+        setSelRect(error ? m.from : to);
+      }
+    } else if (m.type === "resize") {
+      const to = resized(m.rect, m.handle, m.now.x - m.start.x, m.now.y - m.start.y);
+      if (!same(to, m.rect)) {
+        const error = await props.moveBlock(m.rect, to);
+        setSelRect(error ? m.rect : to);
+      }
+    }
+  }
+
+  function onWheel(e: React.WheelEvent) {
+    if (e.ctrlKey) {
+      const r = host.current!.getBoundingClientRect();
+      const cx = e.clientX - r.left;
+      const cy = e.clientY - r.top;
+      const scale = Math.min(8, Math.max(0.05, view.scale * Math.pow(1.0015, -e.deltaY)));
+      setView({ scale, ox: cx - ((cx - view.ox) / view.scale) * scale, oy: cy - ((cy - view.oy) / view.scale) * scale });
+    } else if (picking && levels.length > 1 && !e.shiftKey) {
+      setLevel((l) => Math.max(0, Math.min(levels.length - 1, Math.min(l, levels.length - 1) + (e.deltaY > 0 ? 1 : -1))));
+    } else {
+      const dx = e.shiftKey ? e.deltaY : e.deltaX;
+      const dy = e.shiftKey ? 0 : e.deltaY;
+      setView((v) => ({ ...v, ox: v.ox - dx, oy: v.oy - dy }));
+    }
+  }
+
+  // Shapes in screen space.
+  const R = (r: Rect) => ({ x: sx(r.x), y: sy(r.y), width: r.w * view.scale, height: r.h * view.scale });
+  const pinAt = (n: Note): XY | null =>
+    n.at ? { x: sx(n.at.x), y: sy(n.at.y) } : n.rect ? { x: sx(n.rect.x), y: sy(n.rect.y) } : null;
+
+  const live: Rect | null =
+    mode.type === "box"
+      ? clip(fromCorners(mode.a, mode.b), page.size.w, page.size.h)
+      : mode.type === "drag"
+        ? { ...mode.from, x: mode.from.x + mode.now.x - mode.start.x, y: mode.from.y + mode.now.y - mode.start.y }
+        : mode.type === "resize"
+          ? resized(mode.rect, mode.handle, mode.now.x - mode.start.x, mode.now.y - mode.start.y)
+          : null;
+
+  const popoverAt = pending
+    ? {
+        left: Math.min(Math.max(8, sx(pending.anchor.x)), size.w - 308),
+        top: Math.min(Math.max(8, sy(pending.anchor.y) + 8), size.h - 200),
+      }
+    : null;
+
+  const selected = props.selectedId;
+  const hint = { region: "tool.regionHint", point: "tool.pointHint", box: "tool.boxHint", move: "tool.moveHint" } as const;
+
+  return (
+    <div
+      ref={host}
+      className="canvas"
+      tabIndex={-1}
+      data-tool={tool}
+      data-panning={mode.type === "pan" || space}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onPointerLeave={() => {
+        setPointer(null);
+        props.onPointer(null);
+      }}
+      onWheel={onWheel}
+    >
+      <div className="stage" style={{ transform: `translate(${view.ox}px, ${view.oy}px) scale(${view.scale})` }}>
+        <img src={pageUrl(page)} width={page.size.w} height={page.size.h} alt={page.title} draggable={false} />
+      </div>
+
+      <div className="overlay">
+        <svg>
+          {page.notes.map((n) =>
+            n.kind === "move" && n.from && n.rect ? (
+              <g key={n.id}>
+                <rect {...R(n.from)} fill="none" stroke="var(--move)" strokeWidth={1.5} strokeDasharray="5 4" opacity={0.8} />
+                <rect {...R(n.rect)} fill={n.id === selected ? "var(--move-soft)" : "none"} stroke="var(--move)" strokeWidth={n.id === selected ? 2.5 : 1.5} />
+              </g>
+            ) : n.rect ? (
+              <rect key={n.id} {...R(n.rect)} fill={n.id === selected ? "var(--accent-soft)" : "none"} stroke="var(--accent)" strokeWidth={n.id === selected ? 2.5 : 1.5} />
+            ) : null,
+          )}
+          {picking && hovered && (
+            <rect {...R(hovered.rect)} fill={tool === "move" ? "var(--move-soft)" : "var(--accent-soft)"} stroke={tool === "move" ? "var(--move)" : "var(--accent)"} strokeWidth={1.5} />
+          )}
+          {live && (
+            <rect {...R(live)} fill={tool === "move" ? "var(--move-soft)" : "var(--accent-soft)"} stroke={tool === "move" ? "var(--move)" : "var(--accent)"} strokeWidth={1.5} strokeDasharray={mode.type === "box" ? "4 3" : undefined} />
+          )}
+          {tool === "move" && selRect && !live && (
+            <rect {...R(selRect)} fill="none" stroke="var(--move)" strokeWidth={1.5} />
+          )}
+          {pending && pending.note.kind === "rect" && <rect {...R(pending.note.rect)} fill="var(--accent-soft)" stroke="var(--accent)" strokeWidth={1.5} />}
+        </svg>
+
+        {picking && hovered && (
+          <div className={`region-tag${tool === "move" ? " move" : ""}`} style={{ left: sx(hovered.rect.x), top: sy(hovered.rect.y) }}>
+            {hovered.label}
+            {levels.length > 1 && (
+              <span className="num">
+                {Math.min(level, levels.length - 1) + 1}/{levels.length}
+              </span>
+            )}
+          </div>
+        )}
+
+        {tool === "move" && selRect && mode.type === "idle" &&
+          HANDLES.map((h) => {
+            const p = handlePoint(selRect, h);
+            return (
+              <div
+                key={h}
+                className="handle"
+                style={{ left: sx(p.x), top: sy(p.y), cursor: `${h}-resize` }}
+                onPointerDown={(e) => onHandleDown(e, h)}
+              />
+            );
+          })}
+
+        {page.notes.map((n) => {
+          const at = pinAt(n);
+          if (!at) return null;
+          return (
+            <button
+              key={n.id}
+              className={`pin canvas-pin${n.kind === "move" ? " move" : ""}`}
+              style={{ left: at.x, top: at.y }}
+              aria-selected={n.id === selected}
+              aria-label={`${t(`kind.${n.kind}`)} ${n.n}`}
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                props.onSelect(n.id);
+              }}
+            >
+              {n.n}
+            </button>
+          );
+        })}
+
+        {pending && popoverAt && (
+          <div className="popover" style={popoverAt} onPointerDown={(e) => e.stopPropagation()}>
+            <div className="popover-head">
+              <span className="pin">{page.notes.length + 1}</span>
+              {pending.label}
+            </div>
+            {pending.question ? (
+              <>
+                <div className="popover-question">{t("parent.question", { n: pending.question.n ?? "?" })}</div>
+                <div className="popover-choices">
+                  <button className="btn btn-primary" disabled={busy} onClick={() => submit("child")}>
+                    {t("parent.child")}
+                  </button>
+                  <button className="btn btn-ghost" disabled={busy} onClick={() => submit("standalone")}>
+                    {t("parent.standalone")}
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <textarea
+                  className="editor"
+                  autoFocus
+                  placeholder={t("notes.placeholder")}
+                  value={comment}
+                  onChange={(e) => setComment(e.target.value)}
+                  onKeyDown={(e) => {
+                    e.stopPropagation();
+                    if (e.key === "Enter" && !e.shiftKey) {
+                      e.preventDefault();
+                      if (comment.trim()) submit();
+                    }
+                    if (e.key === "Escape") setPending(null);
+                  }}
+                />
+                <div className="editor-actions">
+                  <span>
+                    <kbd>Enter</kbd> {t("notes.save").toLowerCase()} · <kbd>Esc</kbd>
+                  </span>
+                  <span style={{ display: "flex", gap: 6 }}>
+                    <button className="btn btn-ghost" onClick={() => setPending(null)}>
+                      {t("notes.cancel")}
+                    </button>
+                    <button className="btn btn-primary" disabled={!comment.trim() || busy} onClick={() => submit()}>
+                      {t("notes.save")}
+                    </button>
+                  </span>
+                </div>
+              </>
+            )}
+            {pending.error && <div className="popover-error">{pending.error}</div>}
+          </div>
+        )}
+      </div>
+
+      {!pending && <div className="hint">{t(hint[tool])}</div>}
+    </div>
+  );
+}

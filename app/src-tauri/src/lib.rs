@@ -1,0 +1,386 @@
+//! The editStudio review window: the person's side of the agent hand-off.
+//!
+//! The project lives in memory between edits; every edit is saved at once with
+//! the revision it was loaded at. When the agent changed the project meanwhile,
+//! the project is reloaded and the edit applied again (docs/UI-PROTOCOL.md).
+
+use editstudio_cli::notes::{self, Destination, Ownership, Source, Spot};
+use editstudio_cli::out::{Failure, Outcome};
+use editstudio_core::layout::LayoutState;
+use editstudio_core::project::{load_project, save_project, ProjectError, PROJECT_FILE};
+use editstudio_core::session::{cancel_session, read_session, submit_review, waited_on, SessionError, SessionStatus};
+use editstudio_core::{layout::render_layout, Note, Point, Rect, Review};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use tauri::http::Response;
+use tauri::{Manager, State};
+
+const UNDO_DEPTH: usize = 100;
+
+/// What undo restores: every note and layout edit, never images.
+#[derive(Clone)]
+struct Snapshot {
+    review_notes: Vec<String>,
+    pages: Vec<(String, Vec<Note>, Option<LayoutState>)>,
+}
+
+impl Snapshot {
+    fn of(review: &Review) -> Self {
+        Snapshot {
+            review_notes: review.notes.clone(),
+            pages: review.pages.iter().map(|p| (p.id.clone(), p.notes.clone(), p.layout.clone())).collect(),
+        }
+    }
+
+    fn restore(&self, review: &mut Review) {
+        review.notes = self.review_notes.clone();
+        for (id, notes, layout) in &self.pages {
+            if let Some(page) = review.page_mut(id) {
+                page.notes = notes.clone();
+                page.layout = layout.clone();
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+struct Open {
+    dir: PathBuf,
+    review: Review,
+    undo: Vec<Snapshot>,
+    redo: Vec<Snapshot>,
+    /// Encoded page images by (page id, look) so unchanged pages are not re-encoded.
+    images: HashMap<String, (u64, Vec<u8>)>,
+}
+
+#[derive(Default)]
+struct AppState {
+    open: Mutex<Option<Open>>,
+    /// The project folder given on the command line (`<exe> <project>`).
+    launch: Mutex<Option<PathBuf>>,
+}
+
+type Reply = Result<Value, Value>;
+
+fn fail(f: Failure) -> Value {
+    let mut error = serde_json::Map::new();
+    error.insert("code".into(), f.code.into());
+    error.insert("message".into(), f.message.into());
+    error.extend(f.details);
+    Value::Object(error)
+}
+
+fn none_open() -> Value {
+    json!({ "code": "no_project", "message": "No project is open." })
+}
+
+/// Fingerprint of how a page looks (its layout edits), for image caching.
+fn look(layout: &Option<LayoutState>) -> u64 {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    if let Some(l) = layout {
+        format!("{:?}", editstudio_core::layout::layout_movements(l)).hash(&mut h);
+    }
+    h.finish()
+}
+
+fn session_view(dir: &Path) -> Value {
+    match read_session(dir).ok().flatten() {
+        Some(s) => json!({
+            "status": s.status,
+            "waited": s.status == SessionStatus::Open && waited_on(dir, &s),
+            "output": s.output,
+        }),
+        None => Value::Null,
+    }
+}
+
+fn view(open: &Open) -> Value {
+    let r = &open.review;
+    json!({
+        "dir": open.dir,
+        "title": r.title,
+        "revision": r.revision,
+        "reviewNotes": r.notes.iter().enumerate().map(|(i, c)| json!({ "id": format!("review-{}", i + 1), "comment": c })).collect::<Vec<_>>(),
+        "pages": r.pages.iter().map(|p| {
+            let mut v = notes::page_view(p);
+            v["look"] = format!("{:x}", look(&p.layout)).into();
+            v
+        }).collect::<Vec<_>>(),
+        "session": session_view(&open.dir),
+        "canUndo": !open.undo.is_empty(),
+        "canRedo": !open.redo.is_empty(),
+    })
+}
+
+fn load(dir: &Path) -> Result<Open, Value> {
+    let review = load_project(dir).map_err(|e| fail(e.into()))?;
+    Ok(Open { dir: dir.to_path_buf(), review, ..Default::default() })
+}
+
+/// Saves; when the agent saved meanwhile, reloads and applies `again` on top.
+fn save(open: &mut Open, again: &dyn Fn(&mut Review) -> Outcome) -> Result<Value, Value> {
+    match save_project(&open.review, &open.dir) {
+        Ok(revision) => {
+            open.review.revision = revision;
+            Ok(Value::Null)
+        }
+        Err(ProjectError::Conflict { .. }) => {
+            let mut fresh = load_project(&open.dir).map_err(|e| fail(e.into()))?;
+            let out = again(&mut fresh).map_err(fail)?;
+            fresh.revision = save_project(&fresh, &open.dir).map_err(|e| fail(e.into()))?;
+            open.review = fresh;
+            Ok(out)
+        }
+        Err(e) => Err(fail(e.into())),
+    }
+}
+
+/// Applies an edit, saves it, and records it for undo.
+fn edit(state: &State<AppState>, change: impl Fn(&mut Review) -> Outcome) -> Reply {
+    let mut guard = state.open.lock().unwrap();
+    let open = guard.as_mut().ok_or_else(none_open)?;
+    let before = Snapshot::of(&open.review);
+    let result = match change(&mut open.review) {
+        Ok(v) => v,
+        Err(f) => {
+            before.restore(&mut open.review);
+            return Err(fail(f));
+        }
+    };
+    if let Err(e) = save(open, &change) {
+        before.restore(&mut open.review);
+        return Err(e);
+    }
+    open.undo.push(before);
+    if open.undo.len() > UNDO_DEPTH {
+        open.undo.remove(0);
+    }
+    open.redo.clear();
+    Ok(json!({ "result": result, "project": view(open) }))
+}
+
+#[tauri::command]
+fn launch_path(state: State<AppState>) -> Option<PathBuf> {
+    state.launch.lock().unwrap().clone()
+}
+
+#[tauri::command]
+fn open_project(state: State<AppState>, path: PathBuf) -> Reply {
+    let path = if path.file_name().is_some_and(|n| n == PROJECT_FILE) {
+        path.parent().map(Path::to_path_buf).unwrap_or(path)
+    } else {
+        path
+    };
+    let open = load(&path)?;
+    let v = view(&open);
+    *state.open.lock().unwrap() = Some(open);
+    Ok(v)
+}
+
+/// Picks up changes made by the agent and the session state.
+#[tauri::command]
+fn poll(state: State<AppState>) -> Reply {
+    let mut guard = state.open.lock().unwrap();
+    let open = guard.as_mut().ok_or_else(none_open)?;
+    let on_disk = std::fs::read(open.dir.join(PROJECT_FILE))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+        .and_then(|v| v["revision"].as_u64());
+    let reloaded = on_disk.is_some_and(|r| r != open.review.revision);
+    if reloaded {
+        let fresh = load(&open.dir)?;
+        open.review = fresh.review;
+        open.images.clear();
+    }
+    Ok(json!({ "reloaded": reloaded, "project": view(open) }))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct XY {
+    x: i32,
+    y: i32,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Box4 {
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+}
+
+impl Box4 {
+    fn rect(&self) -> Rect {
+        Rect::new(self.x, self.y, self.w, self.h)
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+enum NewNote {
+    Point { at: XY },
+    Rect { rect: Box4 },
+    Region { at: XY, level: usize },
+    Page,
+    Review,
+}
+
+#[tauri::command]
+fn add_note(state: State<AppState>, page: Option<String>, note: NewNote, comment: String, ownership: Option<String>) -> Reply {
+    let ownership = match ownership.as_deref() {
+        Some("child") => Ownership::Child,
+        Some("standalone") => Ownership::Standalone,
+        _ => Ownership::Ask,
+    };
+    edit(&state, |r| {
+        let spot = match &note {
+            NewNote::Point { at } => Some(Spot::Point(Point::new(at.x, at.y))),
+            NewNote::Rect { rect } => Some(Spot::Rect(rect.rect())),
+            NewNote::Region { at, level } => Some(Spot::RegionAt(Point::new(at.x, at.y), *level)),
+            NewNote::Page => Some(Spot::WholePage),
+            NewNote::Review => None,
+        };
+        let page = if spot.is_some() { page.as_deref() } else { None };
+        notes::add(r, page, spot, &comment, ownership)
+    })
+}
+
+#[tauri::command]
+fn edit_note(state: State<AppState>, page: Option<String>, id: String, comment: String) -> Reply {
+    edit(&state, |r| notes::edit(r, page.as_deref(), &id, &comment))
+}
+
+#[tauri::command]
+fn remove_note(state: State<AppState>, page: Option<String>, id: String) -> Reply {
+    edit(&state, |r| notes::remove(r, page.as_deref(), &id))
+}
+
+#[tauri::command]
+fn move_block(state: State<AppState>, page: String, from: Box4, to: Box4, comment: Option<String>) -> Reply {
+    edit(&state, |r| {
+        notes::move_block(r, Some(&page), Source::Rect(from.rect()), Destination::Rect(to.rect()), comment.as_deref().unwrap_or(""))
+    })
+}
+
+fn step(state: &State<AppState>, back: bool) -> Reply {
+    let mut guard = state.open.lock().unwrap();
+    let open = guard.as_mut().ok_or_else(none_open)?;
+    let (from, to) = if back { (&mut open.undo, &mut open.redo) } else { (&mut open.redo, &mut open.undo) };
+    let Some(target) = from.pop() else { return Ok(json!({ "project": view(open) })) };
+    to.push(Snapshot::of(&open.review));
+    target.restore(&mut open.review);
+    let restore = |r: &mut Review| -> Outcome {
+        target.restore(r);
+        Ok(Value::Null)
+    };
+    save(open, &restore)?;
+    Ok(json!({ "project": view(open) }))
+}
+
+#[tauri::command]
+fn undo(state: State<AppState>) -> Reply {
+    step(&state, true)
+}
+
+#[tauri::command]
+fn redo(state: State<AppState>) -> Reply {
+    step(&state, false)
+}
+
+fn session_failure(e: SessionError) -> Value {
+    fail(e.into())
+}
+
+/// Finish and return to the agent.
+#[tauri::command]
+fn finish(state: State<AppState>) -> Reply {
+    let mut guard = state.open.lock().unwrap();
+    let open = guard.as_mut().ok_or_else(none_open)?;
+    match submit_review(&open.dir, &open.review) {
+        Ok((session, revision)) => {
+            open.review.revision = revision;
+            Ok(json!({ "output": session.output, "project": view(open) }))
+        }
+        Err(SessionError::Project(ProjectError::Conflict { .. })) => {
+            // The agent changed the project: show the person the latest state first.
+            let fresh = load(&open.dir)?;
+            open.review = fresh.review;
+            Err(json!({ "code": "conflict", "message": "The project changed while you were finishing. Check it and finish again.", "project": view(open) }))
+        }
+        Err(e) => Err(session_failure(e)),
+    }
+}
+
+#[tauri::command]
+fn cancel(state: State<AppState>) -> Reply {
+    let guard = state.open.lock().unwrap();
+    let open = guard.as_ref().ok_or_else(none_open)?;
+    cancel_session(&open.dir).map_err(session_failure)?;
+    Ok(json!({ "project": view(open) }))
+}
+
+/// `page://localhost/<id>`: the page as it looks now, layout edits applied.
+fn page_image(app: &tauri::AppHandle, id: &str) -> Option<Vec<u8>> {
+    let state = app.state::<AppState>();
+    let mut guard = state.open.lock().unwrap();
+    let open = guard.as_mut()?;
+    let page = open.review.page(id)?;
+    let key = look(&page.layout);
+    if let Some((k, bytes)) = open.images.get(id) {
+        if *k == key {
+            return Some(bytes.clone());
+        }
+    }
+    let image = match &page.layout {
+        Some(l) if !editstudio_core::layout::layout_movements(l).is_empty() => render_layout(&page.image, l),
+        _ => page.image.clone(),
+    };
+    let mut bytes = Vec::new();
+    let encoder = image::codecs::png::PngEncoder::new_with_quality(
+        &mut bytes,
+        image::codecs::png::CompressionType::Fast,
+        image::codecs::png::FilterType::Sub,
+    );
+    image::ImageEncoder::write_image(encoder, image.as_raw(), image.width(), image.height(), image::ExtendedColorType::Rgba8).ok()?;
+    open.images.insert(id.to_owned(), (key, bytes.clone()));
+    Some(bytes)
+}
+
+pub fn run() {
+    let launch = std::env::args_os().nth(1).map(PathBuf::from).map(|p| std::path::absolute(&p).unwrap_or(p));
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .manage(AppState { launch: Mutex::new(launch), ..Default::default() })
+        .register_uri_scheme_protocol("page", |ctx, request| {
+            let id = request.uri().path().trim_start_matches('/').to_owned();
+            match page_image(ctx.app_handle(), &id) {
+                Some(bytes) => Response::builder()
+                    .header("Content-Type", "image/png")
+                    .header("Cache-Control", "no-store")
+                    .body(bytes)
+                    .unwrap(),
+                None => Response::builder().status(404).body(Vec::new()).unwrap(),
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            launch_path,
+            open_project,
+            poll,
+            add_note,
+            edit_note,
+            remove_note,
+            move_block,
+            undo,
+            redo,
+            finish,
+            cancel
+        ])
+        .run(tauri::generate_context!())
+        .expect("editStudio failed to start");
+}

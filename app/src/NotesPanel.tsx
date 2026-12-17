@@ -1,0 +1,225 @@
+import { useEffect, useState } from "react";
+import { FileText, Layers, MessageSquarePlus, Trash2 } from "lucide-react";
+import type { ApiError, Note, Page, Project } from "./api";
+import { t, type Key } from "./i18n";
+
+type Props = {
+  project: Project;
+  page: Page;
+  selectedId: string | null;
+  issues: ApiError["issues"];
+  onSelect(id: string | null): void;
+  onGoTo(pageId: string, noteId: string | null): void;
+  onEdit(id: string, comment: string, pageLevel: boolean): Promise<ApiError | null>;
+  onDelete(id: string, pageLevel: boolean): void;
+  onAdd(kind: "page" | "review", comment: string): Promise<ApiError | null>;
+};
+
+function Editor(props: { initial: string; placeholder: string; optional?: boolean; onSave(text: string): void; onCancel(): void }) {
+  const [text, setText] = useState(props.initial);
+  return (
+    <div onClick={(e) => e.stopPropagation()}>
+      <textarea
+        className="editor"
+        autoFocus
+        value={text}
+        placeholder={props.placeholder}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          e.stopPropagation();
+          if (e.key === "Enter" && !e.shiftKey) {
+            e.preventDefault();
+            if (text.trim() || props.optional) props.onSave(text);
+          }
+          if (e.key === "Escape") props.onCancel();
+        }}
+      />
+      <div className="editor-actions">
+        <span>
+          <kbd>Enter</kbd> · <kbd>Esc</kbd>
+        </span>
+        <span style={{ display: "flex", gap: 6 }}>
+          <button className="btn btn-ghost" onClick={props.onCancel}>
+            {t("notes.cancel")}
+          </button>
+          <button className="btn btn-primary" disabled={!text.trim() && !props.optional} onClick={() => props.onSave(text)}>
+            {t("notes.save")}
+          </button>
+        </span>
+      </div>
+    </div>
+  );
+}
+
+function issueText(issue: NonNullable<ApiError["issues"]>[number], project: Project): string {
+  const page = project.pages.find((p) => p.id === issue.pageId);
+  const n = page?.notes.find((x) => x.id === issue.noteId)?.n ?? "?";
+  const key = `issue.${issue.reason}` as Key;
+  const vars = { n, page: page?.title ?? "", reason: issue.reason };
+  try {
+    return t(key, vars);
+  } catch {
+    return t("issue.other", vars);
+  }
+}
+
+export function NotesPanel(props: Props) {
+  const { page, project, selectedId } = props;
+  const [editing, setEditing] = useState<string | null>(null);
+  const [adding, setAdding] = useState<"page" | "review" | null>(null);
+
+  useEffect(() => setEditing(selectedId), [selectedId]);
+
+  const kindLabel = (n: Note) => {
+    if (n.kind === "move") return n.label ? `${t("kind.move")} · ${n.label}` : t("kind.move");
+    return n.label ?? t(`kind.${n.kind}`);
+  };
+
+  return (
+    <aside className="panel notes" onClick={() => props.onSelect(null)}>
+      <div className="panel-head">
+        {t("notes.title")}
+        <span className="count">{page.notes.length}</span>
+      </div>
+      <div className="panel-body">
+        {props.issues && props.issues.length > 0 && (
+          <div className="issues" onClick={(e) => e.stopPropagation()}>
+            <div className="issues-title">{t("finish.issues")}</div>
+            {props.issues.map((i, k) => (
+              <button key={k} onClick={() => i.pageId && props.onGoTo(i.pageId, i.noteId)}>
+                {issueText(i, project)}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {page.notes.length === 0 && <div className="notes-empty">{t("notes.empty")}</div>}
+        {page.notes.map((n) => (
+          <div
+            key={n.id}
+            className="note"
+            aria-selected={n.id === selectedId}
+            onClick={(e) => {
+              e.stopPropagation();
+              props.onSelect(n.id);
+              setEditing(n.id);
+            }}
+          >
+            <span className={`pin${n.kind === "move" ? " move" : n.kind === "page" ? " page" : ""}`}>{n.n}</span>
+            <div className="note-body">
+              <div className="note-kind">
+                {kindLabel(n)}
+                {n.parent?.state === "child" && <span>· {t("notes.childOf", { n: n.parent.n ?? "?" })}</span>}
+                {n.parent?.state === "unconfirmed" && <span className="warn">· {t("notes.unconfirmed", { n: n.parent.n ?? "?" })}</span>}
+              </div>
+              {editing === n.id ? (
+                <Editor
+                  initial={n.comment ?? ""}
+                  optional={n.kind === "move"}
+                  placeholder={n.kind === "move" ? t("notes.movePlaceholder") : t("notes.placeholder")}
+                  onCancel={() => setEditing(null)}
+                  onSave={async (text) => {
+                    if (!(await props.onEdit(n.id, text, true))) setEditing(null);
+                  }}
+                />
+              ) : (
+                <div className={`note-text${n.comment ? "" : " empty"}`}>{n.comment || t("notes.movePlaceholder")}</div>
+              )}
+            </div>
+            <button
+              className="icon-btn note-del"
+              title={t("notes.delete")}
+              aria-label={t("notes.delete")}
+              onClick={(e) => {
+                e.stopPropagation();
+                props.onDelete(n.id, true);
+              }}
+            >
+              <Trash2 />
+            </button>
+          </div>
+        ))}
+
+        {adding === "page" ? (
+          <div className="note">
+            <span className="pin page">{page.notes.length + 1}</span>
+            <Editor
+              initial=""
+              placeholder={t("notes.placeholder")}
+              onCancel={() => setAdding(null)}
+              onSave={async (text) => {
+                if (!(await props.onAdd("page", text))) setAdding(null);
+              }}
+            />
+            <span />
+          </div>
+        ) : (
+          <div className="add-row" onClick={(e) => e.stopPropagation()}>
+            <button className="btn btn-ghost" onClick={() => setAdding("page")}>
+              <FileText size={14} /> {t("notes.pageNote")}
+            </button>
+          </div>
+        )}
+
+        <div className="notes-section" onClick={(e) => e.stopPropagation()}>
+          <div className="notes-section-head">{t("notes.review")}</div>
+          {project.reviewNotes.length === 0 && adding !== "review" && <div className="notes-empty">{t("notes.reviewEmpty")}</div>}
+          {project.reviewNotes.map((r) => (
+            <div key={r.id} className="note" aria-selected={editing === r.id} onClick={() => setEditing(r.id)}>
+              <span className="pin page">
+                <Layers size={12} />
+              </span>
+              <div className="note-body">
+                {editing === r.id ? (
+                  <Editor
+                    initial={r.comment}
+                    placeholder={t("notes.placeholder")}
+                    onCancel={() => setEditing(null)}
+                    onSave={async (text) => {
+                      if (!(await props.onEdit(r.id, text, false))) setEditing(null);
+                    }}
+                  />
+                ) : (
+                  <div className="note-text">{r.comment}</div>
+                )}
+              </div>
+              <button
+                className="icon-btn note-del"
+                title={t("notes.delete")}
+                aria-label={t("notes.delete")}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  props.onDelete(r.id, false);
+                }}
+              >
+                <Trash2 />
+              </button>
+            </div>
+          ))}
+          {adding === "review" ? (
+            <div className="note">
+              <span className="pin page">
+                <Layers size={12} />
+              </span>
+              <Editor
+                initial=""
+                placeholder={t("notes.placeholder")}
+                onCancel={() => setAdding(null)}
+                onSave={async (text) => {
+                  if (!(await props.onAdd("review", text))) setAdding(null);
+                }}
+              />
+              <span />
+            </div>
+          ) : (
+            <div className="add-row">
+              <button className="btn btn-ghost" onClick={() => setAdding("review")}>
+                <MessageSquarePlus size={14} /> {t("notes.reviewNote")}
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    </aside>
+  );
+}

@@ -1,0 +1,307 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { BoxSelect, Maximize, MousePointer2, Move, Redo2, Send, SquareDashedMousePointer, Undo2, CheckCircle2, FolderOpen } from "lucide-react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { api, asError, type ApiError, type NewNote, type Project, type Rect, type XY } from "./api";
+import { Canvas, type Tool } from "./Canvas";
+import { NotesPanel } from "./NotesPanel";
+import { PagesPanel } from "./PagesPanel";
+import { t, type Key } from "./i18n";
+
+const POLL_MS = 1500;
+
+function Mark() {
+  return (
+    <svg className="brand-mark" viewBox="0 0 18 18" aria-hidden>
+      <rect width="18" height="18" rx="4.5" fill="#1b1c20" />
+      <path d="M9 3.2a4.6 4.6 0 0 1 4.6 4.6c0 3.1-4.6 7-4.6 7s-4.6-3.9-4.6-7A4.6 4.6 0 0 1 9 3.2Z" fill="#7c6cff" />
+      <circle cx="9" cy="7.8" r="1.7" fill="#fff" />
+    </svg>
+  );
+}
+
+const TOOLS: { id: Tool; icon: typeof MousePointer2; label: Key; key: string }[] = [
+  { id: "region", icon: SquareDashedMousePointer, label: "tool.region", key: "V" },
+  { id: "point", icon: MousePointer2, label: "tool.point", key: "P" },
+  { id: "box", icon: BoxSelect, label: "tool.box", key: "B" },
+  { id: "move", icon: Move, label: "tool.move", key: "M" },
+];
+
+function sessionState(p: Project): { state: string; label: Key } {
+  const s = p.session;
+  if (!s) return { state: "none", label: "session.none" };
+  if (s.status === "open") return s.waited ? { state: "waiting", label: "session.waiting" } : { state: "gone", label: "session.gone" };
+  if (s.status === "submitted") return { state: "submitted", label: "session.submitted" };
+  if (s.status === "cancelled") return { state: "none", label: "session.cancelled" };
+  return { state: "none", label: "session.expired" };
+}
+
+function Welcome({ onOpen, error, loading }: { onOpen(): void; error: string | null; loading: boolean }) {
+  return (
+    <div className="center">
+      <div className="welcome">
+        <svg width="44" height="44" viewBox="0 0 18 18" aria-hidden>
+          <rect width="18" height="18" rx="4.5" fill="#1b1c20" />
+          <path d="M9 3.2a4.6 4.6 0 0 1 4.6 4.6c0 3.1-4.6 7-4.6 7s-4.6-3.9-4.6-7A4.6 4.6 0 0 1 9 3.2Z" fill="#7c6cff" />
+          <circle cx="9" cy="7.8" r="1.7" fill="#fff" />
+        </svg>
+        <h1>{loading ? t("app.loading") : t("app.open")}</h1>
+        <p>{t("app.openHint")}</p>
+        <button className="btn btn-primary" onClick={onOpen} disabled={loading}>
+          <FolderOpen size={15} /> {t("app.open")}
+        </button>
+        {error && (
+          <div className="error">
+            {t("app.openFailed")}: {error}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function App() {
+  const [project, setProject] = useState<Project | null>(null);
+  const [pageId, setPageId] = useState<string | null>(null);
+  const [tool, setTool] = useState<Tool>("region");
+  const [selected, setSelected] = useState<string | null>(null);
+  const [issues, setIssues] = useState<ApiError["issues"]>();
+  const [toast, setToast] = useState<string | null>(null);
+  const [openError, setOpenError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [sent, setSent] = useState(false);
+  const [pointer, setPointer] = useState<XY | null>(null);
+  const [zoom, setZoom] = useState(100);
+  const [fitSignal, setFitSignal] = useState(0);
+  const toastTimer = useRef<number>(undefined);
+
+  const flash = useCallback((text: string) => {
+    setToast(text);
+    window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(null), 2600);
+  }, []);
+
+  const show = useCallback((p: Project) => {
+    setProject(p);
+    setPageId((id) => (id && p.pages.some((x) => x.id === id) ? id : (p.pages[0]?.id ?? null)));
+  }, []);
+
+  const openPath = useCallback(
+    async (path: string) => {
+      setLoading(true);
+      setOpenError(null);
+      try {
+        show(await api.open(path));
+      } catch (e) {
+        setOpenError(asError(e).message);
+      }
+      setLoading(false);
+    },
+    [show],
+  );
+
+  useEffect(() => {
+    api.launchPath().then((p) => (p ? openPath(p) : setLoading(false)));
+  }, [openPath]);
+
+  // Follow the agent: new pages or notes it saved, and whether it still waits.
+  useEffect(() => {
+    if (!project) return;
+    const id = window.setInterval(async () => {
+      try {
+        const r = await api.poll();
+        setProject((cur) => (cur && JSON.stringify(cur) === JSON.stringify(r.project) ? cur : r.project));
+        if (r.reloaded) flash(t("status.reloaded"));
+      } catch {
+        /* folder briefly unavailable; next poll retries */
+      }
+    }, POLL_MS);
+    return () => window.clearInterval(id);
+  }, [project !== null, flash]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const page = project?.pages.find((p) => p.id === pageId) ?? null;
+
+  async function run(call: Promise<{ project: Project }>): Promise<ApiError | null> {
+    try {
+      const r = await call;
+      show(r.project);
+      setIssues((i) => (i ? [] : i));
+      return null;
+    } catch (e) {
+      const err = asError(e);
+      if (err.code !== "parent_unconfirmed") flash(err.message);
+      return err;
+    }
+  }
+
+  const addNote = (note: NewNote, comment: string, ownership?: "child" | "standalone") =>
+    run(api.addNote(page?.id ?? null, note, comment, ownership));
+  const moveBlock = (from: Rect, to: Rect) => run(api.moveBlock(page!.id, from, to));
+
+  async function finish() {
+    try {
+      const r = await api.finish();
+      show(r.project);
+      setIssues(undefined);
+      setSent(true);
+    } catch (e) {
+      const err = asError(e);
+      if (err.project) show(err.project);
+      if (err.code === "not_exportable" && err.issues) setIssues(err.issues);
+      else flash(err.code === "no_open_session" ? t("finish.noSession") : err.message);
+    }
+  }
+
+  async function cancel() {
+    if (!window.confirm(t("action.cancelConfirm"))) return;
+    await run(api.cancel());
+  }
+
+  async function pickFolder() {
+    const dir = await openDialog({ directory: true, title: t("app.open") });
+    if (typeof dir === "string") openPath(dir);
+  }
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLInputElement) return;
+      const mod = e.ctrlKey || e.metaKey;
+      if (mod && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        run(e.shiftKey ? api.redo() : api.undo());
+      } else if (mod && e.key.toLowerCase() === "y") {
+        e.preventDefault();
+        run(api.redo());
+      } else if (mod && e.key === "Enter") {
+        e.preventDefault();
+        finish();
+      } else if (mod && e.key === "0") {
+        e.preventDefault();
+        setFitSignal((n) => n + 1);
+      } else if (!mod && !e.altKey) {
+        const tl = TOOLS.find((x) => x.key.toLowerCase() === e.key.toLowerCase());
+        if (tl) setTool(tl.id);
+        if ((e.key === "Delete" || e.key === "Backspace") && selected && page) {
+          run(api.removeNote(page.id, selected));
+          setSelected(null);
+        }
+        if (project && (e.key === "PageDown" || e.key === "PageUp")) {
+          const i = project.pages.findIndex((p) => p.id === pageId);
+          const next = project.pages[i + (e.key === "PageDown" ? 1 : -1)];
+          if (next) setPageId(next.id);
+        }
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+
+  if (!project || !page) return <Welcome onOpen={pickFolder} error={openError} loading={loading} />;
+
+  const session = sessionState(project);
+  const canFinish = project.session?.status === "open";
+
+  return (
+    <div className="app">
+      <header className="topbar">
+        <div className="brand">
+          <Mark />
+          <span className="brand-title">{project.title}</span>
+          <span className="brand-sep">/</span>
+          <span className="brand-page">{page.title}</span>
+        </div>
+
+        <div className="tools" role="toolbar">
+          {TOOLS.map(({ id, icon: Icon, label, key }) => (
+            <button key={id} className="tool" aria-pressed={tool === id} title={`${t(label)} (${key})`} onClick={() => setTool(id)}>
+              <Icon />
+              {t(label)}
+            </button>
+          ))}
+        </div>
+
+        <div className="top-actions">
+          <button className="icon-btn" title={`${t("action.undo")} (Ctrl+Z)`} disabled={!project.canUndo} onClick={() => run(api.undo())}>
+            <Undo2 />
+          </button>
+          <button className="icon-btn" title={`${t("action.redo")} (Ctrl+Y)`} disabled={!project.canRedo} onClick={() => run(api.redo())}>
+            <Redo2 />
+          </button>
+          <span className="divider" />
+          <span className="session" data-state={session.state} title={session.state === "gone" ? t("session.goneHint") : undefined}>
+            <span className="session-dot" />
+            {t(session.label)}
+          </span>
+          <button className="btn btn-ghost" disabled={!canFinish} onClick={cancel}>
+            {t("action.cancel")}
+          </button>
+          <button className="btn btn-primary" disabled={!canFinish} onClick={finish} title="Ctrl+Enter">
+            <Send size={14} /> {t("action.finish")}
+          </button>
+        </div>
+      </header>
+
+      <PagesPanel pages={project.pages} current={page.id} onPick={(id) => { setPageId(id); setSelected(null); }} />
+
+      <Canvas
+        page={page}
+        tool={tool}
+        selectedId={selected}
+        fitSignal={fitSignal}
+        onSelect={setSelected}
+        addNote={addNote}
+        moveBlock={moveBlock}
+        onPointer={setPointer}
+        onZoom={setZoom}
+      />
+
+      <NotesPanel
+        project={project}
+        page={page}
+        selectedId={selected}
+        issues={issues}
+        onSelect={setSelected}
+        onGoTo={(p, n) => {
+          setPageId(p);
+          setSelected(n);
+        }}
+        onEdit={(id, comment, onPage) => run(api.editNote(onPage ? page.id : null, id, comment))}
+        onDelete={(id, onPage) => {
+          run(api.removeNote(onPage ? page.id : null, id));
+          if (id === selected) setSelected(null);
+        }}
+        onAdd={(kind, comment) => run(api.addNote(kind === "page" ? page.id : null, { kind }, comment))}
+      />
+
+      <footer className="statusbar">
+        <span>
+          <span className="num">{page.size.w}×{page.size.h}</span> px
+          {page.pixelRatio !== 1 && <> · @<span className="num">{page.pixelRatio}</span>x</>}
+        </span>
+        <span>{pointer ? <span className="num">{pointer.x}, {pointer.y}</span> : "—"}</span>
+        <span className="spacer" />
+        <span>
+          <kbd>Ctrl</kbd> + wheel zoom · <kbd>Space</kbd> drag to pan
+        </span>
+        <button className="icon-btn" style={{ width: 20, height: 20 }} title={`${t("action.fit")} (Ctrl+0)`} onClick={() => setFitSignal((n) => n + 1)}>
+          <Maximize size={12} />
+        </button>
+        <span className="num">{t("status.zoom", { z: zoom })}</span>
+      </footer>
+
+      {toast && <div className="toast">{toast}</div>}
+
+      {sent && (
+        <div className="sent">
+          <div className="sent-card">
+            <CheckCircle2 size={32} color="var(--ok)" />
+            <h2>{t("finish.sent")}</h2>
+            <button className="btn btn-primary" onClick={() => getCurrentWindow().close()}>
+              {t("finish.close")}
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
