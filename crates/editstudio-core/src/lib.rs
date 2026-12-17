@@ -6,6 +6,7 @@ pub mod follow;
 pub mod fsutil;
 pub mod geometry;
 pub mod layout;
+mod markup;
 pub mod note;
 pub mod page;
 pub mod picker;

@@ -57,17 +57,20 @@ fn notes_export_as_numbered_items_in_page_pixels() {
     assert_eq!(p["id"], "home");
     assert_eq!(p["size"], json!({ "w": 160, "h": 120 }));
     assert_eq!(p["context"]["url"], "http://localhost:3000/");
-    assert_eq!(p["images"], json!({ "original": "pages/home/original.png" }));
+    assert_eq!(p["images"], json!({ "original": "pages/home/original.png", "annotated": "pages/home/annotated.png" }));
     assert_eq!(
         p["items"],
         json!([
             { "n": 1, "kind": "page", "comment": "Too much whitespace overall" },
-            { "n": 2, "kind": "point", "at": { "x": 12, "y": 34 }, "comment": "Wrong icon" },
-            { "n": 3, "kind": "region", "rect": { "x": 10, "y": 20, "w": 30, "h": 40 }, "comment": "Make this bold" },
+            { "n": 2, "kind": "point", "at": { "x": 12, "y": 34 }, "comment": "Wrong icon", "crop": "pages/home/items/2.png" },
+            { "n": 3, "kind": "region", "rect": { "x": 10, "y": 20, "w": 30, "h": 40 }, "comment": "Make this bold", "crop": "pages/home/items/3.png" },
         ])
     );
     // Only pages with feedback carry images; no result image without layout changes.
-    assert_eq!(bundle.files.keys().collect::<Vec<_>>(), ["pages/home/original.png"]);
+    assert_eq!(
+        bundle.files.keys().collect::<Vec<_>>(),
+        ["pages/home/annotated.png", "pages/home/items/2.png", "pages/home/items/3.png", "pages/home/original.png"]
+    );
 }
 
 #[test]
@@ -93,11 +96,13 @@ fn moves_carry_from_to_scale_label_and_children_in_original_space() {
             "from": { "x": 10, "y": 10, "w": 60, "h": 40 },
             "to": { "x": 80, "y": 60, "w": 60, "h": 40 },
             "comment": "Move the table down-right",
+            "crop": "pages/home/items/1.png",
             "items": [{
                 "n": 2, "kind": "region",
                 "rect": { "x": 85, "y": 65, "w": 20, "h": 10 },
                 "original": { "x": 15, "y": 15, "w": 20, "h": 10 },
-                "comment": "Tighten padding"
+                "comment": "Tighten padding",
+                "crop": "pages/home/items/2.png"
             }]
         })
     );
@@ -108,7 +113,8 @@ fn moves_carry_from_to_scale_label_and_children_in_original_space() {
             "n": 3, "kind": "move", "label": "Cell 2",
             "from": { "x": 40, "y": 10, "w": 30, "h": 20 },
             "to": { "x": 0, "y": 90, "w": 45, "h": 30 },
-            "scale": { "x": 1.5, "y": 1.5 }
+            "scale": { "x": 1.5, "y": 1.5 },
+            "crop": "pages/home/items/3.png"
         })
     );
     assert_eq!(items.as_array().unwrap().len(), 2);
@@ -206,4 +212,30 @@ fn move_region_reuses_detected_blocks_and_updates_its_note() {
     assert_eq!(layout_movements(p.layout.as_ref().unwrap()).len(), 2);
     // Moving a block outside the canvas is rejected.
     assert!(p.move_region(rf(500.0, 500.0, 10.0, 10.0), rf(0.0, 0.0, 10.0, 10.0), "x", "").is_err());
+}
+
+#[test]
+fn bundles_carry_an_annotated_page_and_close_ups() {
+    let mut p = page("home");
+    p.candidates = table();
+    p.notes = vec![
+        Note::point(Point::new(20, 20), "Icon"),
+        Note::global("Whole page"),
+    ];
+    p.move_region(rf(10.0, 10.0, 60.0, 40.0), rf(80.0, 60.0, 60.0, 40.0), "Moved", "").unwrap();
+    let bundle = export(&Review { title: "t".into(), notes: vec![], pages: vec![p], ..Default::default() });
+    let page = &bundle.json["pages"][0];
+    assert_eq!(page["images"]["annotated"], "pages/home/annotated.png");
+    let annotated = image::load_from_memory(&bundle.files["pages/home/annotated.png"]).unwrap();
+    assert_eq!((annotated.width(), annotated.height()), (page["size"]["w"].as_u64().unwrap() as u32, page["size"]["h"].as_u64().unwrap() as u32));
+    for item in page["items"].as_array().unwrap() {
+        match item["kind"].as_str().unwrap() {
+            "page" => assert!(item.get("crop").is_none()),
+            _ => {
+                let path = item["crop"].as_str().unwrap();
+                assert_eq!(path, format!("pages/home/items/{}.png", item["n"]));
+                assert!(image::load_from_memory(&bundle.files[path]).is_ok());
+            }
+        }
+    }
 }

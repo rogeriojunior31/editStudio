@@ -307,10 +307,24 @@ pub fn export_review(review: &Review) -> Result<FeedbackBundle, ExportError> {
         let moved = page.layout.as_ref().is_some_and(|l| {
             layout_movements(l).iter().any(|m| !same_movement_rect(m.source, m.destination))
         });
+        // Item coordinates refer to the result when there is one.
+        let mut seen = None;
         if let (true, Some(layout)) = (moved, &page.layout) {
             let result = format!("{base}/result.png");
-            files.insert(result.clone(), png(&render_layout(&page.image, layout)));
+            let rendered = render_layout(&page.image, layout);
+            files.insert(result.clone(), png(&rendered));
             images.insert("result".into(), json!(result));
+            seen = Some(rendered);
+        }
+        let seen = crate::markup::flatten(seen.as_ref().unwrap_or(&page.image));
+        let mut items = page_items(page);
+        let annotated = format!("{base}/annotated.png");
+        files.insert(annotated.clone(), png(&crate::markup::annotate(&seen, &items)));
+        images.insert("annotated".into(), json!(annotated));
+        let mut crops = Vec::new();
+        crate::markup::close_ups(&seen, &mut items, &format!("{base}/items"), &mut crops);
+        for (path, image) in crops {
+            files.insert(path, png(&image));
         }
         let mut entry = Map::new();
         entry.insert("id".into(), json!(page.id));
@@ -323,7 +337,7 @@ pub fn export_review(review: &Review) -> Result<FeedbackBundle, ExportError> {
         if let Some(context) = &page.context {
             entry.insert("context".into(), context.clone());
         }
-        entry.insert("items".into(), Value::Array(page_items(page)));
+        entry.insert("items".into(), Value::Array(items));
         pages.push(Value::Object(entry));
     }
     let notes: Vec<&str> = review.notes.iter().map(|n| n.trim()).collect();
