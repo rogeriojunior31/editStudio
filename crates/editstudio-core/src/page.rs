@@ -4,9 +4,13 @@ use crate::detect::Candidate;
 use crate::follow::{
     movement_annotation_destination, movement_index, normalize_note_parents, remap_notes, same_movement_rect,
 };
-use crate::geometry::Size;
-use crate::layout::{layout_movements, validate_layout, LayoutError, LayoutState};
-use crate::note::{timestamp, unique_id, Note};
+use crate::follow::{aligned_rect, note_source_key};
+use crate::geometry::{Rect, RectF, Size};
+use crate::layout::{
+    add_layout_region, create_layout, layout_bounds, layout_movements, transform_layout_group, validate_layout,
+    GroupOrigin, LayoutError, LayoutState,
+};
+use crate::note::{timestamp, unique_id, Note, Shape};
 use image::RgbaImage;
 use std::collections::HashSet;
 
@@ -59,6 +63,58 @@ impl Page {
         }
         self.layout = Some(after);
         normalize_note_parents(&mut self.notes, self.layout.as_ref());
+    }
+
+    /// Moves and/or resizes the block currently drawn at `from` to `to`, as
+    /// dragging it does. Reuses the region whose current bounds are `from` (a
+    /// detected block, or one moved before), otherwise cuts a new one. Other
+    /// notes follow their content. Returns the id of the movement note, created
+    /// or updated with `comment`.
+    pub fn move_region(&mut self, from: RectF, to: RectF, label: &str, comment: &str) -> Result<String, LayoutError> {
+        let before = match &self.layout {
+            Some(l) => l.clone(),
+            None => create_layout(self.size(), &self.candidates)?,
+        };
+        let mut after = before.clone();
+        let existing = after
+            .groups
+            .iter()
+            .find(|g| g.origin != GroupOrigin::Canvas && layout_bounds(&after, &g.id) == from)
+            .map(|g| g.id.clone());
+        let id = match existing {
+            Some(id) => id,
+            None => add_layout_region(&mut after, from, label)?
+                .ok_or_else(|| LayoutError("there is nothing visible to move there".into()))?,
+        };
+        transform_layout_group(&mut after, &id, to);
+        let movement = layout_movements(&after)
+            .into_iter()
+            .find(|m| m.group_id == id)
+            .ok_or_else(|| LayoutError("the block did not move".into()))?;
+        self.layout = Some(before);
+        self.set_layout(after);
+        let rect = aligned_rect(movement.destination).intersect(&Rect::new(0, 0, self.size().w, self.size().h));
+        let existing = self
+            .notes
+            .iter_mut()
+            .find(|n| n.movement_source.is_some_and(|s| note_source_key(s) == note_source_key(movement.source)));
+        let note_id = match existing {
+            Some(note) => {
+                if !comment.trim().is_empty() {
+                    note.comment = comment.to_owned();
+                    note.updated_at = timestamp();
+                }
+                note.id.clone()
+            }
+            None => {
+                let note = Note { movement_source: Some(movement.source), ..Note::new(Shape::Rect { rect }, comment) };
+                let id = note.id.clone();
+                self.notes.push(note);
+                id
+            }
+        };
+        normalize_note_parents(&mut self.notes, self.layout.as_ref());
+        Ok(note_id)
     }
 
     /// Deletes a note. Deleting a movement note sends its component home; notes

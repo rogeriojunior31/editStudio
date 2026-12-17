@@ -178,3 +178,29 @@ fn page_layout_changes_move_notes_along() {
     assert!(p.has_feedback());
     let _ = Size::new(0, 0);
 }
+
+#[test]
+fn move_region_reuses_detected_blocks_and_updates_its_note() {
+    let mut p = page("home");
+    p.candidates = table();
+    p.notes = vec![Note::point(Point::new(20, 20), "on cell 1")];
+    // Moving the detected table: cell 1's note follows.
+    let id = p.move_region(rf(10.0, 10.0, 60.0, 40.0), rf(80.0, 60.0, 60.0, 40.0), "Moved", "").unwrap();
+    assert_eq!(p.notes[0].shape, editstudio_core::Shape::Point { at: Point::new(90, 70) });
+    let movement_note = p.notes.iter().find(|n| n.id == id).unwrap();
+    assert_eq!(movement_note.movement_source, Some(rf(10.0, 10.0, 60.0, 40.0)));
+    // Moving it again (from where it is now) updates the same movement and note.
+    let again = p.move_region(rf(80.0, 60.0, 60.0, 40.0), rf(90.0, 70.0, 60.0, 40.0), "Moved", "Lower").unwrap();
+    assert_eq!(again, id);
+    assert_eq!(layout_movements(p.layout.as_ref().unwrap()).len(), 1);
+    let items = export(&Review { title: "t".into(), notes: vec![], pages: vec![p.clone()] }).json["pages"][0]["items"].clone();
+    let mv = items.as_array().unwrap().iter().find(|i| i["kind"] == "move").unwrap().clone();
+    assert_eq!(mv["label"], "Table");
+    assert_eq!(mv["comment"], "Lower");
+    assert_eq!(mv["to"], json!({ "x": 90, "y": 70, "w": 60, "h": 40 }));
+    // A hand-made cut where nothing was detected.
+    p.move_region(rf(100.0, 5.0, 20.0, 20.0), rf(0.0, 100.0, 20.0, 20.0), "Badge", "").unwrap();
+    assert_eq!(layout_movements(p.layout.as_ref().unwrap()).len(), 2);
+    // Moving a block outside the canvas is rejected.
+    assert!(p.move_region(rf(500.0, 500.0, 10.0, 10.0), rf(0.0, 0.0, 10.0, 10.0), "x", "").is_err());
+}
