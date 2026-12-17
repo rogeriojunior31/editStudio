@@ -4,6 +4,7 @@
 //! ```text
 //! project.json
 //! pages/<page-id>.png
+//! pages/<page-id>.previous.png   the screenshot it replaced, when there is one
 //! ```
 //! Image paths are derived from page ids, never read from the JSON.
 
@@ -12,7 +13,7 @@ use crate::fsutil::{write_atomic, ProjectLock};
 use crate::geometry::{Rect, Size};
 use crate::layout::{export_layout, import_layout, LayoutError};
 use crate::note::{Note, Shape, MAX_NOTES};
-use crate::page::Page;
+use crate::page::{Page, PreviousPage};
 use crate::review::{valid_page_id, Review, MAX_COMMENT_CHARS, MAX_PAGES};
 use crate::MAX_PIXELS;
 use serde::{Deserialize, Serialize};
@@ -106,6 +107,18 @@ struct PageFile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     layout: Option<Value>,
     notes: Vec<Note>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    previous: Option<PreviousFile>,
+}
+
+/// The replaced screenshot's record; its image is `pages/<id>.previous.png`.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct PreviousFile {
+    created_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    image_hash: Option<String>,
+    notes: Vec<Note>,
 }
 
 fn one() -> f64 {
@@ -132,6 +145,15 @@ struct DiskPage {
     id: String,
     #[serde(default)]
     image_hash: Option<String>,
+    #[serde(default)]
+    previous: Option<DiskPrevious>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DiskPrevious {
+    #[serde(default)]
+    image_hash: Option<String>,
 }
 
 fn disk_state(dir: &Path) -> Result<DiskState, ProjectError> {
@@ -151,6 +173,10 @@ fn image_hash(image: &image::RgbaImage) -> String {
 
 fn image_path(id: &str) -> String {
     format!("pages/{id}.png")
+}
+
+fn previous_path(id: &str) -> String {
+    format!("pages/{id}.previous.png")
 }
 
 fn png(image: &image::RgbaImage) -> Result<Vec<u8>, ProjectError> {
@@ -247,9 +273,12 @@ pub(crate) fn save_locked(review: &Review, dir: &Path) -> Result<u64, ProjectErr
     if disk.revision != review.revision {
         return Err(ProjectError::Conflict { expected: review.revision, found: disk.revision });
     }
+    let saved_previous: HashMap<String, Option<String>> =
+        disk.pages.iter().map(|p| (p.id.clone(), p.previous.as_ref().and_then(|v| v.image_hash.clone()))).collect();
     let saved: HashMap<String, Option<String>> = disk.pages.into_iter().map(|p| (p.id, p.image_hash)).collect();
     let mut pages = Vec::with_capacity(review.pages.len());
     let mut changed = Vec::new();
+    let mut changed_previous = Vec::new();
     for page in &review.pages {
         let layout = match &page.layout {
             Some(l) => Some(
@@ -271,6 +300,14 @@ pub(crate) fn save_locked(review: &Review, dir: &Path) -> Result<u64, ProjectErr
             candidates: page.candidates.clone(),
             layout,
             notes: page.notes.clone(),
+            previous: page.previous.as_ref().map(|prev| {
+                let hash = image_hash(&prev.image);
+                if saved_previous.get(&page.id) != Some(&Some(hash.clone())) || !dir.join(previous_path(&page.id)).is_file()
+                {
+                    changed_previous.push((page.id.as_str(), &prev.image));
+                }
+                PreviousFile { created_at: prev.created_at.clone(), image_hash: Some(hash), notes: prev.notes.clone() }
+            }),
         });
     }
     let revision = review.revision + 1;
@@ -287,9 +324,13 @@ pub(crate) fn save_locked(review: &Review, dir: &Path) -> Result<u64, ProjectErr
     for page in changed {
         write_atomic(&dir.join(image_path(&page.id)), &png(&page.image)?)?;
     }
+    for (id, image) in changed_previous {
+        write_atomic(&dir.join(previous_path(id)), &png(image)?)?;
+    }
     write_atomic(&dir.join(PROJECT_FILE), text.as_bytes())?;
     // Remove images of pages no longer in the project.
-    let keep: HashSet<String> = review.pages.iter().map(|p| format!("{}.png", p.id)).collect();
+    let mut keep: HashSet<String> = review.pages.iter().map(|p| format!("{}.png", p.id)).collect();
+    keep.extend(review.pages.iter().filter(|p| p.previous.is_some()).map(|p| format!("{}.previous.png", p.id)));
     for entry in std::fs::read_dir(dir.join("pages"))? {
         let entry = entry?;
         let name = entry.file_name().to_string_lossy().into_owned();
@@ -349,6 +390,14 @@ pub fn load_project(dir: &Path) -> Result<Review, ProjectError> {
             }
             None => None,
         };
+        let previous = match p.previous {
+            Some(prev) => Some(Box::new(PreviousPage {
+                image: load_image(&dir.join(previous_path(&p.id)))?,
+                notes: prev.notes,
+                created_at: prev.created_at,
+            })),
+            None => None,
+        };
         review.pages.push(Page {
             id: p.id,
             title: p.title,
@@ -359,6 +408,7 @@ pub fn load_project(dir: &Path) -> Result<Review, ProjectError> {
             context: p.context,
             pixel_ratio: p.pixel_ratio,
             created_at: p.created_at,
+            previous,
         });
     }
     check_review(&review)?;

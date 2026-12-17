@@ -186,6 +186,15 @@ pub fn page_view(page: &Page) -> Value {
         "notes": (0..page.notes.len()).map(|i| note_json(page, i)).collect::<Vec<_>>(),
         "regions": selectable_regions(page),
         "hasFeedback": page.has_feedback(),
+        "previous": page.previous.as_ref().map(|prev| {
+            // Its notes are listed against its own image, as they were made.
+            let before = Page { image: prev.image.clone(), notes: prev.notes.clone(), layout: None, previous: None, ..page.clone() };
+            json!({
+                "size": { "w": prev.image.width(), "h": prev.image.height() },
+                "notes": (0..before.notes.len()).map(|i| note_json(&before, i)).collect::<Vec<_>>(),
+                "createdAt": prev.created_at,
+            })
+        }),
     })
 }
 

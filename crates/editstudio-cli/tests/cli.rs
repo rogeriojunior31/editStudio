@@ -421,3 +421,40 @@ fn arrows_and_strokes_follow_moved_blocks_into_the_feedback() {
         assert!(dir.path("round").join(item["crop"].as_str().unwrap()).exists(), "{item}");
     }
 }
+
+#[test]
+fn a_replaced_page_keeps_the_screenshot_the_person_reviewed() {
+    let dir = Dir::new("previous");
+    let (one, two, three) = (dir.path("one.png"), dir.path("two.png"), dir.path("three.png"));
+    screenshot(&one, 30);
+    screenshot(&two, 60);
+    screenshot(&three, 90);
+    let p = dir.path("p");
+    assert_eq!(run(&[&"new", &p, &"--page", &format!("home={}", one.display())]).0, 0);
+    assert_eq!(run(&[&"note", &"add", &p, &"--at", &"10,10", &"--comment", &"Darker"]).0, 0);
+    let previous = |file: &str| std::fs::read(p.join("pages").join(file)).unwrap();
+    let project = || -> Value { serde_json::from_str(&std::fs::read_to_string(p.join("project.json")).unwrap()).unwrap() };
+
+    // The agent sends round 2: round 1's screenshot and notes become the previous one.
+    assert_eq!(run(&[&"add", &p, &two, &"--id", &"home", &"--replace"]).0, 0);
+    let first = previous("home.previous.png");
+    assert_eq!(project()["pages"][0]["previous"]["notes"][0]["comment"], "Darker");
+    assert_eq!(project()["pages"][0]["notes"], serde_json::json!([]));
+
+    // A recapture before anyone looked at round 2 keeps round 1 as the comparison.
+    assert_eq!(run(&[&"add", &p, &three, &"--id", &"home", &"--replace"]).0, 0);
+    assert_eq!(previous("home.previous.png"), first);
+
+    // Once round 2 is reviewed, the next replace compares against it.
+    let mut child = spawn(&[&"review", &p, &"--output", &dir.path("round-2"), &"--no-launch", &"--timeout", &"30"]);
+    wait_until_open(&p);
+    assert_eq!(run(&[&"submit", &p]).0, 0);
+    let _ = child.wait();
+    assert_eq!(run(&[&"add", &p, &one, &"--id", &"home", &"--replace"]).0, 0);
+    assert_ne!(previous("home.previous.png"), first);
+
+    // Removing the page removes its previous screenshot too.
+    assert_eq!(run(&[&"add", &p, &two, &"--id", &"other"]).0, 0);
+    assert_eq!(run(&[&"remove", &p, &"home"]).0, 0);
+    assert!(!p.join("pages/home.previous.png").exists());
+}

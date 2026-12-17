@@ -19,6 +19,7 @@ pub mod target;
 pub use detect::{detect_blocks, detect_table_blocks, is_oversized_detection, Candidate};
 pub use geometry::{Handle, Point, Rect, RectF, Size};
 pub use layout::{LayoutChange, LayoutError, LayoutGroup, LayoutMovement, LayoutPiece, LayoutState};
+pub use page::PreviousPage;
 pub use note::{History, Note, ParentLink, ParentState, Shape, MAX_STROKE_POINTS};
 pub use page::Page;
 pub use feedback::{export_review, FeedbackBundle};

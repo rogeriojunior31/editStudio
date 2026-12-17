@@ -9,7 +9,7 @@ use editstudio_core::review::{valid_page_id, MAX_PAGES};
 use editstudio_core::session::{
     cancel_session, expire_session, read_session, start_session, submit_session, Session, SessionStatus,
 };
-use editstudio_core::{detect_blocks, Page, Review, MAX_PIXELS};
+use editstudio_core::{detect_blocks, Page, PreviousPage, Review, MAX_PIXELS};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -141,6 +141,19 @@ pub struct AddArgs {
     pub context: Option<String>,
     pub after: Option<String>,
     pub pixel_ratio: Option<f64>,
+    /// When the person last finished a review of this project, if ever.
+    pub last_review: Option<String>,
+}
+
+/// What a replaced page keeps to compare against: the screenshot the person
+/// last reviewed. Replacing again before they review keeps that one, so a
+/// recapture in the same round does not hide the real "before".
+fn previous_of(old: &Page, last_review: Option<&str>) -> Option<Box<PreviousPage>> {
+    let reviewed = last_review.is_some_and(|at| at >= old.created_at.as_str());
+    match &old.previous {
+        Some(kept) if !reviewed => Some(kept.clone()),
+        _ => Some(Box::new(PreviousPage { image: old.image.clone(), notes: old.notes.clone(), created_at: old.created_at.clone() })),
+    }
 }
 
 /// Image pixels per logical pixel: 1 by default, 2 for a typical HiDPI capture.
@@ -178,6 +191,7 @@ pub fn add(review: &mut Review, image_path: &Path, args: AddArgs) -> Outcome {
             let mut page = new_page(image, id.clone(), args.title.unwrap_or_else(|| old.title.clone()));
             page.context = context.or_else(|| old.context.clone());
             page.pixel_ratio = pixel_ratio.unwrap_or(old.pixel_ratio);
+            page.previous = previous_of(old, args.last_review.as_deref());
             review.pages[i] = page;
             i
         }

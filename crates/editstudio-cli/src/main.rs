@@ -355,7 +355,12 @@ fn run(command: Command) -> (String, Outcome) {
     let (name, result) = match command {
         C::New { project, title, pages, pixel_ratio } => ("new", rounds::new(&project, title, &pages, pixel_ratio)),
         C::Add { project, image, id, title, replace, after, context, pixel_ratio } => {
-            let args = rounds::AddArgs { id, title, replace, context, after, pixel_ratio };
+            let last_review = editstudio_core::session::read_session(&project)
+                .ok()
+                .flatten()
+                .filter(|s| s.status == editstudio_core::session::SessionStatus::Submitted)
+                .map(|s| s.updated_at);
+            let args = rounds::AddArgs { id, title, replace, context, after, pixel_ratio, last_review };
             ("add", change(&project, |r| rounds::add(r, &image, args)))
         }
         C::Remove { project, id } => ("remove", change(&project, |r| rounds::remove(r, &id))),

@@ -14,6 +14,17 @@ use crate::note::{timestamp, unique_id, Note, Shape};
 use image::RgbaImage;
 use std::collections::HashSet;
 
+/// A page as the person last reviewed it, before the agent replaced its
+/// screenshot: kept to compare the new one against.
+#[derive(Debug, Clone)]
+pub struct PreviousPage {
+    pub image: RgbaImage,
+    /// The notes made on it, in its own pixels (read-only now).
+    pub notes: Vec<Note>,
+    /// When it became the page's screenshot.
+    pub created_at: String,
+}
+
 #[derive(Debug, Clone)]
 pub struct Page {
     /// Stable across review rounds: an agent replaces a page's image by id.
@@ -31,6 +42,8 @@ pub struct Page {
     /// captured: 2 on a typical HiDPI screen. Coordinates stay in image pixels.
     pub pixel_ratio: f64,
     pub created_at: String,
+    /// The screenshot this one replaced, when the agent sent a new round.
+    pub previous: Option<Box<PreviousPage>>,
 }
 
 impl Page {
@@ -45,6 +58,7 @@ impl Page {
             context: None,
             pixel_ratio: 1.0,
             created_at: timestamp(),
+            previous: None,
         }
     }
 
