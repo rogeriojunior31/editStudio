@@ -44,6 +44,8 @@ pub struct Page {
     pub created_at: String,
     /// The screenshot this one replaced, when the agent sent a new round.
     pub previous: Option<Box<PreviousPage>>,
+    /// Where the frames are when the page is a sprite sheet or a GIF.
+    pub animation: Option<crate::animation::Animation>,
 }
 
 impl Page {
@@ -59,6 +61,7 @@ impl Page {
             pixel_ratio: 1.0,
             created_at: timestamp(),
             previous: None,
+            animation: None,
         }
     }
 

@@ -42,6 +42,36 @@ fn timeout_parser() -> clap::builder::RangedU64ValueParser {
     clap::value_parser!(u64).range(1..=86400)
 }
 
+/// Animated pages. A .gif becomes an animation by itself.
+#[derive(Args)]
+struct SheetArgs {
+    /// The image is a sprite sheet of WxH frames: each row is an animation, empty cells are skipped.
+    #[arg(long, value_name = "WxH", value_parser = parse_cell)]
+    grid: Option<(u32, u32)>,
+    /// Frames per second for --grid sheets.
+    #[arg(long, default_value_t = 8, value_parser = clap::value_parser!(u32).range(1..=60))]
+    fps: u32,
+    /// Names of the animations, row by row (or the GIF's): "idle,walk,attack".
+    #[arg(long, value_name = "NAMES")]
+    clips: Option<String>,
+}
+
+impl SheetArgs {
+    fn sheet(self) -> rounds::Sheet {
+        let clips = self.clips.map(|c| c.split(',').map(|n| n.trim().to_owned()).filter(|n| !n.is_empty()).collect());
+        rounds::Sheet { cell: self.grid, fps: self.fps, clips: clips.unwrap_or_default() }
+    }
+}
+
+fn parse_cell(text: &str) -> Result<(u32, u32), String> {
+    let (w, h) = text.split_once(['x', 'X']).ok_or("expected WxH, e.g. 64x64")?;
+    let (w, h): (u32, u32) = (w.trim().parse().map_err(|_| "bad width")?, h.trim().parse().map_err(|_| "bad height")?);
+    if w == 0 || h == 0 {
+        return Err("frames need a size".into());
+    }
+    Ok((w, h))
+}
+
 #[derive(Subcommand)]
 enum Command {
     /// Create a review project from screenshots.
@@ -56,6 +86,8 @@ enum Command {
         /// Image pixels per logical (CSS) pixel of the screenshots, e.g. 2 on HiDPI.
         #[arg(long)]
         pixel_ratio: Option<f64>,
+        #[command(flatten)]
+        sheet: SheetArgs,
     },
     /// Add a page, or replace a page's screenshot for the next round (--replace).
     Add {
@@ -78,6 +110,8 @@ enum Command {
         /// Image pixels per logical (CSS) pixel, e.g. 2 on HiDPI (--replace keeps the old one by default).
         #[arg(long)]
         pixel_ratio: Option<f64>,
+        #[command(flatten)]
+        sheet: SheetArgs,
     },
     /// Remove a page.
     Remove { project: PathBuf, id: String },
@@ -353,14 +387,16 @@ fn change(project: &Path, f: impl FnOnce(&mut Review) -> Outcome) -> Outcome {
 fn run(command: Command) -> (String, Outcome) {
     use Command as C;
     let (name, result) = match command {
-        C::New { project, title, pages, pixel_ratio } => ("new", rounds::new(&project, title, &pages, pixel_ratio)),
-        C::Add { project, image, id, title, replace, after, context, pixel_ratio } => {
+        C::New { project, title, pages, pixel_ratio, sheet } => {
+            ("new", rounds::new(&project, title, &pages, pixel_ratio, &sheet.sheet()))
+        }
+        C::Add { project, image, id, title, replace, after, context, pixel_ratio, sheet } => {
             let last_review = editstudio_core::session::read_session(&project)
                 .ok()
                 .flatten()
                 .filter(|s| s.status == editstudio_core::session::SessionStatus::Submitted)
                 .map(|s| s.updated_at);
-            let args = rounds::AddArgs { id, title, replace, context, after, pixel_ratio, last_review };
+            let args = rounds::AddArgs { id, title, replace, context, after, pixel_ratio, last_review, sheet: sheet.sheet() };
             ("add", change(&project, |r| rounds::add(r, &image, args)))
         }
         C::Remove { project, id } => ("remove", change(&project, |r| rounds::remove(r, &id))),

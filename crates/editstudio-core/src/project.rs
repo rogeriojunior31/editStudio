@@ -109,6 +109,8 @@ struct PageFile {
     notes: Vec<Note>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     previous: Option<PreviousFile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    animation: Option<crate::animation::Animation>,
 }
 
 /// The replaced screenshot's record; its image is `pages/<id>.previous.png`.
@@ -234,6 +236,9 @@ fn check_page(page: &Page) -> Result<(), ProjectError> {
             return invalid(format!("note {} lies outside its page", note.id));
         }
     }
+    if let Some(animation) = &page.animation {
+        animation.validate(canvas).map_err(|e| ProjectError::Invalid(format!("page {}: {e}", page.id)))?;
+    }
     if let Some(layout) = &page.layout {
         crate::layout::validate_layout(layout, size)
             .map_err(|error| ProjectError::Layout { page_id: page.id.clone(), error })?;
@@ -308,6 +313,7 @@ pub(crate) fn save_locked(review: &Review, dir: &Path) -> Result<u64, ProjectErr
                 }
                 PreviousFile { created_at: prev.created_at.clone(), image_hash: Some(hash), notes: prev.notes.clone() }
             }),
+            animation: page.animation.clone(),
         });
     }
     let revision = review.revision + 1;
@@ -409,6 +415,7 @@ pub fn load_project(dir: &Path) -> Result<Review, ProjectError> {
             pixel_ratio: p.pixel_ratio,
             created_at: p.created_at,
             previous,
+            animation: p.animation,
         });
     }
     check_review(&review)?;

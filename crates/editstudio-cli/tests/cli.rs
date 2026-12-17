@@ -458,3 +458,46 @@ fn a_replaced_page_keeps_the_screenshot_the_person_reviewed() {
     assert_eq!(run(&[&"remove", &p, &"home"]).0, 0);
     assert!(!p.join("pages/home.previous.png").exists());
 }
+
+#[test]
+fn sprite_sheets_and_gifs_become_animated_pages() {
+    let dir = Dir::new("sheets");
+    // A 3x2 sheet of 20x20 frames on black: row 1 has 3 sprites, row 2 has 1.
+    let mut sheet = image::RgbaImage::from_pixel(60, 40, image::Rgba([0, 0, 0, 255]));
+    for (x, y) in [(5, 5), (25, 6), (45, 5), (8, 28)] {
+        for d in 0..4 {
+            sheet.put_pixel(x + d, y + d, image::Rgba([220, 90, 60, 255]));
+        }
+    }
+    let png = dir.path("bird.png");
+    sheet.save(&png).unwrap();
+    let p = dir.path("p");
+    let (code, out) = run(&[&"new", &p, &"--page", &png, &"--grid", &"20x20", &"--fps", &"12", &"--clips", &"idle,peck"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(out["pages"][0]["animation"], serde_json::json!([{ "name": "idle", "frames": 3 }, { "name": "peck", "frames": 1 }]));
+    assert_eq!(run(&[&"add", &p, &png, &"--id", &"big", &"--grid", &"99x99"]).0, 2);
+
+    // A note on the second frame of "idle" says so in the feedback.
+    assert_eq!(run(&[&"note", &"add", &p, &"--rect", &"24,4,8,8", &"--comment", &"Wing"]).0, 0);
+    let (code, out) = run(&[&"export", &p, &"--output", &dir.path("round")]);
+    assert_eq!(code, 0, "{out}");
+    let feedback: Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.path("round").join("feedback.json")).unwrap()).unwrap();
+    let page = &feedback["pages"][0];
+    assert_eq!(page["items"][0]["frame"], serde_json::json!({ "clip": "idle", "number": 2 }));
+    assert_eq!(page["animation"]["clips"][0]["delaysMs"], serde_json::json!([83, 83, 83]));
+
+    // A GIF is an animation by itself, laid out as a sheet.
+    let gif = dir.path("walk.gif");
+    {
+        use image::codecs::gif::GifEncoder;
+        let mut encoder = GifEncoder::new(std::fs::File::create(&gif).unwrap());
+        for shade in [40u8, 140] {
+            let frame = image::RgbaImage::from_pixel(10, 8, image::Rgba([shade, shade, shade, 255]));
+            encoder.encode_frame(image::Frame::from_parts(frame, 0, 0, image::Delay::from_numer_denom_ms(120, 1))).unwrap();
+        }
+    }
+    let (code, out) = run(&[&"add", &p, &gif]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!((&out["page"]["size"], &out["page"]["animation"][0]["name"]), (&serde_json::json!({ "w": 20, "h": 8 }), &serde_json::json!("walk")));
+}

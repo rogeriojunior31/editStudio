@@ -9,6 +9,7 @@ use editstudio_core::review::{valid_page_id, MAX_PAGES};
 use editstudio_core::session::{
     cancel_session, expire_session, read_session, start_session, submit_session, Session, SessionStatus,
 };
+use editstudio_core::animation::Animation;
 use editstudio_core::{detect_blocks, Page, PreviousPage, Review, MAX_PIXELS};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -26,6 +27,45 @@ pub fn load_image(path: &Path) -> Result<image::RgbaImage, Failure> {
         return Err(Failure::invalid(format!("{} has more than 32 million pixels", path.display())));
     }
     Ok(image.to_rgba8())
+}
+
+/// How to read a sprite sheet: `cell` is one frame's size; rows are clips.
+#[derive(Clone, Default)]
+pub struct Sheet {
+    pub cell: Option<(u32, u32)>,
+    pub fps: u32,
+    pub clips: Vec<String>,
+}
+
+/// A page's image and, for a GIF or a sheet cut with `--grid`, its animation.
+pub fn load_page_image(path: &Path, sheet: &Sheet) -> Result<(image::RgbaImage, Option<Animation>), Failure> {
+    let gif = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("gif"));
+    if gif {
+        let meta = std::fs::metadata(path).map_err(|e| Failure::not_found(format!("{}: {e}", path.display())))?;
+        if meta.len() > MAX_INPUT_BYTES {
+            return Err(Failure::invalid(format!("{} is larger than 48 MiB", path.display())));
+        }
+        let bytes = std::fs::read(path).map_err(|e| Failure::not_found(format!("{}: {e}", path.display())))?;
+        let name = sheet.clips.first().cloned().unwrap_or_else(|| {
+            path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "animation".into())
+        });
+        let (image, animation) = editstudio_core::animation::from_gif(&bytes, &name)
+            .map_err(|e| Failure::invalid(format!("{}: {e}", path.display())))?;
+        return Ok((image, Some(animation)));
+    }
+    let image = load_image(path)?;
+    let animation = match sheet.cell {
+        Some(cell) => {
+            if cell.0 > image.width() || cell.1 > image.height() {
+                return Err(Failure::invalid(format!("--grid {}x{} is larger than the {}x{} image", cell.0, cell.1, image.width(), image.height())));
+            }
+            Some(editstudio_core::animation::from_grid(&image, cell, sheet.fps, &sheet.clips).ok_or_else(|| {
+                Failure::invalid(format!("--grid: every {}x{} cell of {} is empty", cell.0, cell.1, path.display()))
+            })?)
+        }
+        None => None,
+    };
+    Ok((image, animation))
 }
 
 /// A safe, unused page id from a file name: other characters become `-`.
@@ -59,15 +99,16 @@ fn checked_id(id: &str) -> Result<String, Failure> {
     }
 }
 
-fn new_page(image: image::RgbaImage, id: String, title: String) -> Page {
+fn new_page(image: image::RgbaImage, id: String, title: String, animation: Option<Animation>) -> Page {
     let mut page = Page::new(image, title);
     page.id = id;
+    page.animation = animation;
     page.candidates = detect_blocks(&image::DynamicImage::ImageRgba8(page.image.clone()));
     page
 }
 
 pub fn page_summary(page: &Page) -> Value {
-    json!({
+    let mut v = json!({
         "id": page.id,
         "title": page.title,
         "size": { "w": page.image.width(), "h": page.image.height() },
@@ -75,7 +116,16 @@ pub fn page_summary(page: &Page) -> Value {
         "regions": page.candidates.len(),
         "pixelRatio": page.pixel_ratio,
         "hasFeedback": page.has_feedback(),
-    })
+    });
+    if let Some(animation) = &page.animation {
+        // The agent sees what it set up: each clip's name and frame count.
+        v["animation"] = json!(animation
+            .clips
+            .iter()
+            .map(|c| json!({ "name": c.name, "frames": c.frames.len() }))
+            .collect::<Vec<_>>());
+    }
+    v
 }
 
 /// The page a command acts on: the given id, or the only page.
@@ -112,7 +162,7 @@ fn page_spec(spec: &str, taken: &[String]) -> Result<(String, PathBuf, Option<St
     Ok((id, path, title))
 }
 
-pub fn new(project: &Path, title: String, specs: &[String], pixel_ratio: Option<f64>) -> Outcome {
+pub fn new(project: &Path, title: String, specs: &[String], pixel_ratio: Option<f64>, sheet: &Sheet) -> Outcome {
     let pixel_ratio = checked_ratio(pixel_ratio)?;
     if project.join(PROJECT_FILE).exists() || project.read_dir().is_ok_and(|mut d| d.next().is_some()) {
         return Err(Failure::new("output_exists", 5, format!("{} already exists and is not empty", project.display())));
@@ -124,9 +174,9 @@ pub fn new(project: &Path, title: String, specs: &[String], pixel_ratio: Option<
     for spec in specs {
         let taken: Vec<String> = review.pages.iter().map(|p| p.id.clone()).collect();
         let (id, path, title) = page_spec(spec, &taken)?;
-        let image = load_image(&path)?;
+        let (image, animation) = load_page_image(&path, sheet)?;
         let title = title.unwrap_or_else(|| id.clone());
-        let mut page = new_page(image, id, title);
+        let mut page = new_page(image, id, title, animation);
         page.pixel_ratio = pixel_ratio.unwrap_or(1.0);
         review.pages.push(page);
     }
@@ -143,6 +193,7 @@ pub struct AddArgs {
     pub pixel_ratio: Option<f64>,
     /// When the person last finished a review of this project, if ever.
     pub last_review: Option<String>,
+    pub sheet: Sheet,
 }
 
 /// What a replaced page keeps to compare against: the screenshot the person
@@ -179,7 +230,7 @@ pub fn add(review: &mut Review, image_path: &Path, args: AddArgs) -> Outcome {
         None if args.replace => return Err(Failure::invalid("--replace needs --id")),
         None => id_from_path(image_path, &taken),
     };
-    let image = load_image(image_path)?;
+    let (image, animation) = load_page_image(image_path, &args.sheet)?;
     let existing = review.pages.iter().position(|p| p.id == id);
     let index = match (existing, args.replace) {
         (Some(_), false) => {
@@ -188,7 +239,7 @@ pub fn add(review: &mut Review, image_path: &Path, args: AddArgs) -> Outcome {
         (None, true) => return Err(Failure::not_found(format!("no page {id:?} to replace")).with("pages", taken)),
         (Some(i), true) => {
             let old = &review.pages[i];
-            let mut page = new_page(image, id.clone(), args.title.unwrap_or_else(|| old.title.clone()));
+            let mut page = new_page(image, id.clone(), args.title.unwrap_or_else(|| old.title.clone()), animation);
             page.context = context.or_else(|| old.context.clone());
             page.pixel_ratio = pixel_ratio.unwrap_or(old.pixel_ratio);
             page.previous = previous_of(old, args.last_review.as_deref());
@@ -199,7 +250,7 @@ pub fn add(review: &mut Review, image_path: &Path, args: AddArgs) -> Outcome {
             if review.pages.len() >= MAX_PAGES {
                 return Err(Failure::invalid(format!("at most {MAX_PAGES} pages")));
             }
-            let mut page = new_page(image, id.clone(), args.title.unwrap_or_else(|| id.clone()));
+            let mut page = new_page(image, id.clone(), args.title.unwrap_or_else(|| id.clone()), animation);
             page.context = context;
             page.pixel_ratio = pixel_ratio.unwrap_or(1.0);
             let at = match &args.after {

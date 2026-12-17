@@ -288,6 +288,39 @@ fn page_items(page: &Page) -> Vec<Value> {
     items
 }
 
+fn animation_json(animation: &crate::animation::Animation) -> Value {
+    json!({
+        "clips": animation.clips.iter().map(|c| json!({
+            "name": c.name,
+            "frames": c.frames.iter().map(|f| int_rect_json(*f)).collect::<Vec<_>>(),
+            "delaysMs": c.delays_ms,
+        })).collect::<Vec<_>>()
+    })
+}
+
+/// The area an exported item marks, for finding its frame.
+fn item_area(item: &Value) -> Option<Rect> {
+    let n = |v: &Value| v.as_f64().map(|f| f.round() as i32);
+    let rect = |v: &Value| Some(Rect::new(n(&v["x"])?, n(&v["y"])?, n(&v["w"])?.max(1), n(&v["h"])?.max(1)));
+    match item["kind"].as_str()? {
+        "point" => Some(Rect::new(n(&item["at"]["x"])?, n(&item["at"]["y"])?, 1, 1)),
+        "move" => rect(&item["from"]),
+        _ => rect(&item["rect"]),
+    }
+}
+
+/// Adds `frame {clip, number}` (1 = first, as the player shows) to items (nested too) that sit on a frame.
+fn tag_frames(items: &mut [Value], animation: &crate::animation::Animation) {
+    for item in items.iter_mut() {
+        if let Some(at) = item_area(item).and_then(|a| animation.frame_of(a)) {
+            item["frame"] = json!({ "clip": animation.clips[at.clip].name, "number": at.frame + 1 });
+        }
+        if let Some(nested) = item.get_mut("items").and_then(Value::as_array_mut) {
+            tag_frames(nested, animation);
+        }
+    }
+}
+
 fn png(image: &image::RgbaImage) -> Vec<u8> {
     let mut bytes = Vec::new();
     image
@@ -348,6 +381,10 @@ pub fn export_review(review: &Review) -> Result<FeedbackBundle, ExportError> {
         entry.insert("images".into(), Value::Object(images));
         if let Some(context) = &page.context {
             entry.insert("context".into(), context.clone());
+        }
+        if let Some(animation) = &page.animation {
+            tag_frames(&mut items, animation);
+            entry.insert("animation".into(), animation_json(animation));
         }
         entry.insert("items".into(), Value::Array(items));
         pages.push(Value::Object(entry));
