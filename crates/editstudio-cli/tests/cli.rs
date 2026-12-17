@@ -527,6 +527,16 @@ fn a_web_page_by_url_is_taken_whole() {
     assert_eq!(image.get_pixel(10, 590).0[..3], [0x5b, 0x5b, 0xd6]);
     assert_ne!(image.get_pixel(10, 610).0[..3], [0x5b, 0x5b, 0xd6]);
 
+    // Steps run before the page is taken, with real mouse input (mousedown, not el.click()).
+    let menu = dir.path("menu.html");
+    std::fs::write(&menu, "<title>closed</title><div id='b' style='height:50px' onmousedown=\"document.title='opened'\"></div>").unwrap();
+    let menu_url = format!("file:///{}", menu.display().to_string().replace('\\', "/"));
+    let (code, out) = run(&[&"capture", &"--url", &menu_url, &"--viewport-only", &"--wait", &"0", &"--do", &"click:#b", &"--output", &dir.path("m.png")]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!((&out["context"]["title"], &out["context"]["steps"]), (&serde_json::json!("opened"), &serde_json::json!(["click:#b"])));
+    let (_, out) = run(&[&"capture", &"--url", &menu_url, &"--wait", &"0", &"--do", &"click:#none", &"--output", &dir.path("n.png")]);
+    assert_eq!(out["error"]["code"], "page_failed", "{out}");
+
     let (code, out) = run(&[&"capture", &"--url", &"ftp://x", &"--output", &dir.path("x.png")]);
     assert_eq!((code, out["error"]["code"].as_str()), (2, Some("invalid_arguments")));
 

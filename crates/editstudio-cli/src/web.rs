@@ -38,6 +38,81 @@ pub struct Page {
     pub wait: Duration,
     pub browser: Option<PathBuf>,
     pub theme: Theme,
+    /// Done on the page, in order, before it is taken.
+    pub steps: Vec<Step>,
+}
+
+/// Something done on a page before it is taken: open a menu, hover a button,
+/// wait for an animation. Clicks and hovers are real mouse input.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Step {
+    Click(String),
+    Hover(String),
+    Wait(u64),
+    Eval(String),
+}
+
+impl Step {
+    /// `click:SELECTOR`, `hover:SELECTOR`, `wait:MS` or `eval:JAVASCRIPT`.
+    pub fn parse(text: &str) -> Result<Step, String> {
+        let usage = "expected click:SELECTOR, hover:SELECTOR, wait:MS or eval:JAVASCRIPT";
+        let (kind, arg) = text.split_once(':').ok_or(usage)?;
+        let selector = arg.trim();
+        match kind.trim().to_ascii_lowercase().as_str() {
+            "click" if !selector.is_empty() => Ok(Step::Click(selector.to_owned())),
+            "hover" if !selector.is_empty() => Ok(Step::Hover(selector.to_owned())),
+            "wait" => selector
+                .parse::<u64>()
+                .ok()
+                .filter(|ms| *ms <= 60_000)
+                .map(Step::Wait)
+                .ok_or_else(|| "wait takes milliseconds, up to 60000".to_owned()),
+            "eval" if !arg.trim().is_empty() => Ok(Step::Eval(arg.to_owned())),
+            _ => Err(usage.to_owned()),
+        }
+    }
+
+    /// As `parse` reads it.
+    pub fn text(&self) -> String {
+        match self {
+            Step::Click(s) => format!("click:{s}"),
+            Step::Hover(s) => format!("hover:{s}"),
+            Step::Wait(ms) => format!("wait:{ms}"),
+            Step::Eval(js) => format!("eval:{js}"),
+        }
+    }
+
+    /// The element's centre in the viewport, scrolled into view first.
+    fn locate(selector: &str) -> String {
+        let quoted = serde_json::to_string(selector).unwrap_or_default();
+        format!(
+            "(() => {{ const s = {quoted}; const el = document.querySelector(s); \
+             if (!el) throw new Error('no element matches ' + s); \
+             el.scrollIntoView({{ block: 'center', inline: 'center' }}); \
+             const r = el.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }})()"
+        )
+    }
+}
+
+/// Runs `expression` in a Firefox tab; its result as BiDi gives it.
+fn bidi_evaluate(socket: &mut Socket, context: &Value, expression: &str) -> Result<Value, Failure> {
+    let result = socket.bidi(
+        "script.evaluate",
+        json!({ "expression": expression, "target": { "context": context }, "awaitPromise": true }),
+    )?;
+    if result["type"] == "exception" {
+        let text = result["exceptionDetails"]["text"].as_str().unwrap_or("script error");
+        return Err(failed(format!("browser script: {text}")));
+    }
+    Ok(result["result"].clone())
+}
+
+/// Pause after a click or hover, for menus and transitions to settle.
+const SETTLE: Duration = Duration::from_millis(300);
+
+fn step_failed(step: &Step, e: Failure) -> Failure {
+    let reason = e.message.trim_start_matches("browser script: ").to_owned();
+    failed(format!("step {}: {reason}", step.text()))
 }
 
 impl Page {
@@ -88,6 +163,9 @@ pub fn context(page: &Page, shot: &Shot) -> Value {
     if page.theme != Theme::System {
         context["theme"] = json!(if page.theme == Theme::Dark { "dark" } else { "light" });
     }
+    if !page.steps.is_empty() {
+        context["steps"] = json!(page.steps.iter().map(Step::text).collect::<Vec<_>>());
+    }
     context
 }
 
@@ -111,6 +189,10 @@ pub fn again(base: &Page, context: Option<&Value>, scale: f64) -> Option<Page> {
         _ => Theme::System,
     };
     page.scale = scale.clamp(1.0, 4.0);
+    page.steps = context["steps"]
+        .as_array()
+        .map(|steps| steps.iter().filter_map(|s| Step::parse(s.as_str()?).ok()).collect())
+        .unwrap_or_default();
     Some(page)
 }
 
@@ -743,11 +825,52 @@ impl Driver {
         };
         std::thread::sleep(page.wait);
 
-        let evaluate = |socket: &mut Socket, expression: &str| {
-            socket.cdp(s, "Runtime.evaluate", json!({ "expression": expression, "awaitPromise": true, "returnByValue": true }))
+        let evaluate = |socket: &mut Socket, expression: &str| -> Result<Value, Failure> {
+            let result = socket.cdp(
+                s,
+                "Runtime.evaluate",
+                json!({ "expression": expression, "awaitPromise": true, "returnByValue": true }),
+            )?;
+            if let Some(error) = result.get("exceptionDetails") {
+                let text = error["exception"]["description"].as_str().or(error["text"].as_str()).unwrap_or("script error");
+                return Err(failed(format!("browser script: {}", text.lines().next().unwrap_or(text))));
+            }
+            Ok(result)
         };
-        let content = if page.full {
+        if page.full {
             evaluate(socket, SCROLL_THROUGH)?;
+        }
+        for step in &page.steps {
+            let done = match step {
+                Step::Wait(ms) => {
+                    std::thread::sleep(Duration::from_millis(*ms));
+                    Ok(())
+                }
+                Step::Eval(js) => evaluate(socket, js).map(drop),
+                Step::Click(selector) | Step::Hover(selector) => {
+                    evaluate(socket, &Step::locate(selector)).and_then(|found| {
+                        let at = &found["result"]["value"];
+                        let (x, y) = (at[0].as_f64().unwrap_or(0.0), at[1].as_f64().unwrap_or(0.0));
+                        let mouse = |socket: &mut Socket, kind: &str| {
+                            socket.cdp(
+                                s,
+                                "Input.dispatchMouseEvent",
+                                json!({ "type": kind, "x": x, "y": y, "button": "left", "clickCount": 1 }),
+                            )
+                        };
+                        mouse(socket, "mouseMoved")?;
+                        if matches!(step, Step::Click(_)) {
+                            mouse(socket, "mousePressed")?;
+                            mouse(socket, "mouseReleased")?;
+                        }
+                        std::thread::sleep(SETTLE);
+                        Ok(())
+                    })
+                }
+            };
+            done.map_err(|e| step_failed(step, e))?;
+        }
+        let content = if page.full {
             let metrics = socket.cdp(s, "Page.getLayoutMetrics", json!({}))?;
             metrics["cssContentSize"]["height"].as_f64().unwrap_or(height as f64)
         } else {
@@ -830,25 +953,46 @@ impl Driver {
         };
         std::thread::sleep(page.wait);
 
-        let mut evaluate = |expression: &str| -> Result<Value, Failure> {
-            let result = socket.bidi(
-                "script.evaluate",
-                json!({ "expression": expression, "target": { "context": context }, "awaitPromise": true }),
-            )?;
-            if result["type"] == "exception" {
-                let text = result["exceptionDetails"]["text"].as_str().unwrap_or("script error");
-                return Err(failed(format!("browser script: {text}")));
-            }
-            Ok(result["result"].clone())
-        };
-        evaluate(HIDE_SCROLLBARS)?;
+        let evaluate = |socket: &mut Socket, expression: &str| bidi_evaluate(socket, context, expression);
+        evaluate(socket, HIDE_SCROLLBARS)?;
+        if page.full {
+            evaluate(socket, SCROLL_THROUGH)?;
+        }
+        for step in &page.steps {
+            let done = match step {
+                Step::Wait(ms) => {
+                    std::thread::sleep(Duration::from_millis(*ms));
+                    Ok(())
+                }
+                Step::Eval(js) => evaluate(socket, js).map(drop),
+                Step::Click(selector) | Step::Hover(selector) => {
+                    evaluate(socket, &Step::locate(selector)).and_then(|found| {
+                        let n = |i: usize| found["value"][i]["value"].as_f64().unwrap_or(0.0).round() as i64;
+                        let mut actions = vec![json!({ "type": "pointerMove", "x": n(0), "y": n(1) })];
+                        if matches!(step, Step::Click(_)) {
+                            actions.push(json!({ "type": "pointerDown", "button": 0 }));
+                            actions.push(json!({ "type": "pointerUp", "button": 0 }));
+                        }
+                        socket.bidi(
+                            "input.performActions",
+                            json!({
+                                "context": context,
+                                "actions": [{ "type": "pointer", "id": "mouse", "parameters": { "pointerType": "mouse" }, "actions": actions }],
+                            }),
+                        )?;
+                        std::thread::sleep(SETTLE);
+                        Ok(())
+                    })
+                }
+            };
+            done.map_err(|e| step_failed(step, e))?;
+        }
         let content = if page.full {
-            evaluate(SCROLL_THROUGH)?;
-            evaluate(PAGE_HEIGHT)?["value"].as_f64().unwrap_or(height as f64)
+            evaluate(socket, PAGE_HEIGHT)?["value"].as_f64().unwrap_or(height as f64)
         } else {
             height as f64
         };
-        let about = evaluate("[document.title, location.href]")?;
+        let about = evaluate(socket, "[document.title, location.href]")?;
         let text = |i: usize| about["value"][i]["value"].as_str().map(str::to_owned);
         let (title, url) = (text(0).unwrap_or_default(), text(1).unwrap_or_else(|| page.url.clone()));
 

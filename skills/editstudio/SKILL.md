@@ -22,7 +22,9 @@ Handed a feedback bundle directly? Go to step 5.
    scope: all reachable pages when asked to review "the project", otherwise the
    ones named. Web pages: pass the URL itself as the page (`new ... --page <url>`,
    `add <project> <url>`); editStudio loads it whole in a headless browser and
-   keeps its URL and title. `--theme light|dark` when the scheme matters. If a
+   keeps its URL and title. `--theme light|dark` when the scheme matters;
+   `--do click:<selector>` (or `hover:`, `wait:`, `eval:`) for a state behind an
+   interaction, like an open menu or dialog. If a
    page comes out as a sign-in screen, tell the person a window will open for
    them to sign in and close, run `editstudio login <sign-in url>`, then capture
    again.

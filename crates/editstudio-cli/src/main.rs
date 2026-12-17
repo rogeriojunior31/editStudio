@@ -101,6 +101,10 @@ struct WebArgs {
     /// Browser for web pages (Firefox, Edge, Chrome...). Default: the default browser, else an installed one.
     #[arg(long, env = "EDITSTUDIO_BROWSER")]
     browser: Option<PathBuf>,
+    /// Do this on the page before taking it, in order (repeat): click:SELECTOR, hover:SELECTOR
+    /// (real mouse input), wait:MS or eval:JAVASCRIPT. Opens menus, dialogs, hover states.
+    #[arg(long = "do", value_name = "STEP", value_parser = editstudio_cli::web::Step::parse)]
+    steps: Vec<editstudio_cli::web::Step>,
 }
 
 impl WebArgs {
@@ -124,6 +128,7 @@ impl WebArgs {
             scale: self.scale,
             wait: std::time::Duration::from_millis(self.wait.min(60_000)),
             browser: self.browser,
+            steps: self.steps,
             theme: match self.theme {
                 ThemeArg::System => Theme::System,
                 ThemeArg::Light => Theme::Light,
@@ -506,6 +511,7 @@ fn recapture(project: &Path, ids: &[String], browser: Option<PathBuf>, wait: u64
         theme: ThemeArg::System,
         wait,
         browser,
+        steps: Vec::new(),
     }
     .page(String::new())?;
     let review = editstudio_core::project::load_project(project).map_err(Failure::from)?;
