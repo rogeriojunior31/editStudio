@@ -68,7 +68,7 @@ pub fn describe(page: &Page, shot: &Shot) -> Value {
         source["signedIn"] = json!(true);
     }
     if shot.truncated {
-        source["truncated"] = json!("the page is taller than one capture holds: the bottom was cut");
+        source["truncated"] = json!("the page is taller than the largest page image: the bottom was cut");
     }
     if shot.slow {
         source["stillLoading"] = json!("the page was still loading after 30 s; taken as it was");
@@ -132,7 +132,8 @@ pub struct Shot {
 const LOAD_TIMEOUT: Duration = Duration::from_secs(30);
 /// The network counts as done after this long with no request open.
 const QUIET: Duration = Duration::from_millis(500);
-/// Tallest capture, in device pixels: GPU textures stop there.
+/// Tallest single screenshot, in device pixels: GPU textures stop there.
+/// Taller pages are taken in slices.
 const MAX_HEIGHT: f64 = 16384.0;
 
 fn failed(message: impl Into<String>) -> Failure {
@@ -451,11 +452,44 @@ const HIDE_SCROLLBARS: &str = "document.documentElement.style.scrollbarWidth = '
 const PAGE_HEIGHT: &str =
     "Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0)";
 
-/// Height to take in CSS pixels, and whether the page is taller than that.
-fn clip_height(page: &Page, content: f64) -> (f64, bool) {
-    let height = if page.full { content.ceil().max(page.viewport.1 as f64) } else { page.viewport.1 as f64 };
-    let tallest = (MAX_HEIGHT / page.scale).floor();
-    (height.min(tallest), height > tallest)
+/// How much of the page to take, in CSS pixels, and whether that cuts it
+/// short: the whole page, up to the largest image a page may be.
+fn extent(page: &Page, content: f64) -> (f64, bool) {
+    if !page.full {
+        return (page.viewport.1 as f64, false);
+    }
+    let height = content.ceil().max(page.viewport.1 as f64);
+    let device_width = page.viewport.0 as f64 * page.scale;
+    let most = (editstudio_core::MAX_PIXELS as f64 / device_width / page.scale).floor();
+    (height.min(most), height > most)
+}
+
+/// The top `height` CSS pixels of the page, taken by `grab(y, h)` in slices a
+/// GPU texture can hold and stacked into one image.
+fn in_slices(
+    page: &Page,
+    height: f64,
+    mut grab: impl FnMut(f64, f64) -> Result<RgbaImage, Failure>,
+) -> Result<RgbaImage, Failure> {
+    let slice = (MAX_HEIGHT / page.scale).floor();
+    if height <= slice {
+        return grab(0.0, height);
+    }
+    let mut parts = Vec::new();
+    let mut y = 0.0;
+    while y < height {
+        let h = slice.min(height - y);
+        parts.push(grab(y, h)?);
+        y += h;
+    }
+    let width = parts.iter().map(|p| p.width()).max().unwrap_or(0);
+    let mut image = RgbaImage::new(width, parts.iter().map(|p| p.height()).sum());
+    let mut at = 0i64;
+    for part in parts {
+        image::imageops::replace(&mut image, &part, 0, at);
+        at += part.height() as i64;
+    }
+    Ok(image)
 }
 
 fn decode(data: &Value) -> Result<RgbaImage, Failure> {
@@ -719,17 +753,25 @@ impl Driver {
         } else {
             height as f64
         };
-        let (clip, truncated) = clip_height(page, content);
-        let shot = socket.cdp(
-            s,
-            "Page.captureScreenshot",
-            json!({
-                "format": "png",
-                "captureBeyondViewport": page.full,
-                "clip": { "x": 0, "y": 0, "width": width, "height": clip, "scale": 1 },
-            }),
-        )?;
-        let image = decode(&shot["data"])?;
+        let (total, truncated) = extent(page, content);
+        // The first screen is where the page is scrolled to (a step may have scrolled it).
+        let top = if page.full {
+            0.0
+        } else {
+            evaluate(socket, "scrollY")?["result"]["value"].as_f64().unwrap_or(0.0)
+        };
+        let image = in_slices(page, total, |y, h| {
+            let shot = socket.cdp(
+                s,
+                "Page.captureScreenshot",
+                json!({
+                    "format": "png",
+                    "captureBeyondViewport": page.full,
+                    "clip": { "x": 0, "y": top + y, "width": width, "height": h, "scale": 1 },
+                }),
+            )?;
+            decode(&shot["data"])
+        })?;
         let about = evaluate(socket, "[document.title, location.href]")?;
         let about = &about["result"]["value"];
         Ok(Shot {
@@ -810,17 +852,19 @@ impl Driver {
         let text = |i: usize| about["value"][i]["value"].as_str().map(str::to_owned);
         let (title, url) = (text(0).unwrap_or_default(), text(1).unwrap_or_else(|| page.url.clone()));
 
-        let (clip, truncated) = clip_height(page, content);
-        let shot = socket.bidi(
-            "browsingContext.captureScreenshot",
-            json!({
-                "context": context,
-                "origin": if page.full { "document" } else { "viewport" },
-                "format": { "type": "image/png" },
-                "clip": { "type": "box", "x": 0, "y": 0, "width": width, "height": clip },
-            }),
-        )?;
-        let image = decode(&shot["data"])?;
+        let (total, truncated) = extent(page, content);
+        let image = in_slices(page, total, |y, h| {
+            let shot = socket.bidi(
+                "browsingContext.captureScreenshot",
+                json!({
+                    "context": context,
+                    "origin": if page.full { "document" } else { "viewport" },
+                    "format": { "type": "image/png" },
+                    "clip": { "type": "box", "x": 0, "y": y, "width": width, "height": h },
+                }),
+            )?;
+            decode(&shot["data"])
+        })?;
         Ok(Shot { image, title, url, browser: PathBuf::new(), truncated, slow: !quiet, signed_in: false })
     }
 }
