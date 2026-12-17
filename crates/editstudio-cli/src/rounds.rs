@@ -635,19 +635,22 @@ fn home() -> Option<PathBuf> {
 }
 
 pub fn doctor(ui: Option<PathBuf>) -> Outcome {
-    let skill = home().map(|h| h.join(".claude").join("skills").join("editstudio").join("SKILL.md"));
+    let skill_dir = home().map(|h| h.join(".claude").join("skills").join("editstudio"));
+    let skill_state = skill_dir.as_deref().map_or("absent", crate::setup::skill_state);
     let monitors = xcap::Monitor::all().map(|m| m.len()).ok();
     let ui = resolve_ui(ui);
     let ui_ok = ui.as_ref().is_some_and(|(u, _)| u.is_file() || which(u));
     let smart = editstudio_core::smart_model::model_present();
     let mut problems = Vec::new();
     if ui.is_none() {
-        problems.push("the editStudio app is not installed (scripts/install.ps1): `review` needs --no-launch");
+        problems.push("the editStudio app is not installed beside this command (see the README's Install section): `review` needs --no-launch");
     } else if !ui_ok {
         problems.push("the configured review UI was not found");
     }
-    if !skill.as_ref().is_some_and(|s| s.is_file()) {
-        problems.push("the editstudio skill is not installed for Claude Code");
+    match skill_state {
+        "absent" => problems.push("the editstudio skill is not installed for Claude Code: run `editstudio setup`"),
+        "outdated" => problems.push("the editstudio skill is from another version: run `editstudio setup`"),
+        _ => {}
     }
     if monitors.is_none() {
         problems.push("screen capture is unavailable in this environment");
@@ -657,7 +660,7 @@ pub fn doctor(ui: Option<PathBuf>) -> Outcome {
         "executable": std::env::current_exe().ok(),
         "ui": { "path": ui.as_ref().map(|u| &u.0), "source": ui.as_ref().map(|u| u.1), "found": ui_ok },
         "smartSelect": { "modelDownloaded": smart, "note": if smart { "ready" } else { "the app downloads the model (~45 MB) the first time it opens" } },
-        "skill": { "path": skill, "installed": skill.as_ref().is_some_and(|s| s.is_file()) },
+        "skill": { "path": skill_dir.map(|d| d.join("SKILL.md")), "installed": skill_state != "absent", "state": skill_state },
         "capture": { "available": monitors.is_some(), "monitors": monitors },
         // What `capture --url` loads pages in; null: pass --browser.
         "browser": crate::web::installed_browser(),

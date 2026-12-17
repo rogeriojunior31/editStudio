@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 /// The skill shipped with this build: a copy of skills/editstudio/SKILL.md
 /// inside the crate, so it is in the published package too.
-const SKILL: &str = include_str!("../skill/SKILL.md");
+pub(crate) const SKILL: &str = include_str!("../skill/SKILL.md");
 
 pub fn setup(remove: bool, path: bool, skill: bool) -> Outcome {
     let exe = std::env::current_exe().map_err(|e| Failure::io(e.to_string()))?;
@@ -18,7 +18,7 @@ pub fn setup(remove: bool, path: bool, skill: bool) -> Outcome {
     let skill_state = match (&skill_dir, skill) {
         (_, false) => "skipped",
         (None, true) => "no home folder",
-        (Some(d), true) if remove => remove_skill(d)?,
+        (Some(d), true) if remove => remove_skill(d, &dir)?,
         (Some(d), true) => install_skill(d)?,
     };
     Ok(json!({
@@ -34,25 +34,86 @@ fn skill_dir() -> Option<PathBuf> {
     Some(PathBuf::from(home).join(".claude").join("skills").join("editstudio"))
 }
 
-fn install_skill(dir: &Path) -> Result<&'static str, Failure> {
-    let file = dir.join("SKILL.md");
-    if std::fs::read_to_string(&file).is_ok_and(|s| s == SKILL) {
-        return Ok("current");
-    }
-    std::fs::create_dir_all(dir).map_err(|e| Failure::io(format!("{}: {e}", dir.display())))?;
-    std::fs::write(&file, SKILL).map_err(|e| Failure::io(format!("{}: {e}", file.display())))?;
-    Ok("installed")
+/// Beside the skill: a fingerprint of the text setup wrote, so a later setup
+/// can tell its own (unchanged) file from one the person edited.
+const MARK: &str = ".editstudio-installed";
+
+/// FNV-1a: stable across builds, unlike std's hasher.
+fn fingerprint(text: &str) -> String {
+    let hash = text.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3));
+    format!("{hash:016x}")
 }
 
-fn remove_skill(dir: &Path) -> Result<&'static str, Failure> {
+/// Unchanged since setup wrote it (or identical to this build's), so it is ours to replace or remove.
+fn untouched(dir: &Path, text: &str) -> bool {
+    text == SKILL || std::fs::read_to_string(dir.join(MARK)).is_ok_and(|m| m.trim() == fingerprint(text))
+}
+
+/// The skill was written by hand when it differs and no mark says setup wrote it.
+pub(crate) fn skill_state(dir: &Path) -> &'static str {
+    match std::fs::read_to_string(dir.join("SKILL.md")) {
+        Err(_) => "absent",
+        Ok(text) if text == SKILL => "current",
+        Ok(text) if untouched(dir, &text) || !dir.join(MARK).exists() => "outdated",
+        Ok(_) => "edited",
+    }
+}
+
+fn install_skill(dir: &Path) -> Result<&'static str, Failure> {
+    let state = skill_state(dir);
+    match state {
+        "current" => {}
+        "edited" => return Ok("kept: it was edited"),
+        _ => std::fs::create_dir_all(dir)
+            .and_then(|()| std::fs::write(dir.join("SKILL.md"), SKILL))
+            .map_err(|e| Failure::io(format!("{}: {e}", dir.display())))?,
+    }
+    std::fs::write(dir.join(MARK), fingerprint(SKILL)).map_err(|e| Failure::io(format!("{}: {e}", dir.display())))?;
+    Ok(match state { "current" => "current", "outdated" => "updated", _ => "installed" })
+}
+
+/// Removes the skill, unless another editStudio install still uses it (Cargo,
+/// Scoop and the installer can sit side by side) or the person edited it.
+fn remove_skill(dir: &Path, own: &Path) -> Result<&'static str, Failure> {
     let file = dir.join("SKILL.md");
-    if !file.exists() {
+    let Ok(text) = std::fs::read_to_string(&file) else {
         return Ok("absent");
+    };
+    if other_install(own) {
+        return Ok("kept: another editstudio install uses it");
+    }
+    if !untouched(dir, &text) {
+        return Ok("kept: it was edited");
     }
     std::fs::remove_file(&file).map_err(|e| Failure::io(format!("{}: {e}", file.display())))?;
+    let _ = std::fs::remove_file(dir.join(MARK));
     // The folder goes too, unless the person put something else in it.
     let _ = std::fs::remove_dir(dir);
     Ok("removed")
+}
+
+/// Another `editstudio` on PATH, outside this install's folder. A Scoop shim
+/// (editstudio.shim beside it) counts as the install it points to.
+fn other_install(own: &Path) -> bool {
+    let exe = if cfg!(windows) { "editstudio.exe" } else { "editstudio" };
+    let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let own = real(own);
+    std::env::var_os("PATH").is_some_and(|paths| {
+        std::env::split_paths(&paths).any(|d| {
+            if !d.join(exe).is_file() {
+                return false;
+            }
+            let target = shim_target(&d.join("editstudio.shim")).and_then(|t| t.parent().map(Path::to_path_buf));
+            real(target.as_deref().unwrap_or(&d)) != own
+        })
+    })
+}
+
+/// The program a Scoop shim runs: its `path = "..."` line.
+fn shim_target(shim: &Path) -> Option<PathBuf> {
+    let text = std::fs::read_to_string(shim).ok()?;
+    let line = text.lines().find_map(|l| l.trim().strip_prefix("path"))?;
+    Some(PathBuf::from(line.trim_start().strip_prefix('=')?.trim().trim_matches('"')))
 }
 
 /// Same folder, however it is written in PATH.
@@ -141,6 +202,46 @@ mod tests {
         if let Ok(skill) = std::fs::read_to_string(repo) {
             assert!(skill == SKILL, "copy skills/editstudio/SKILL.md to crates/editstudio-cli/skill/SKILL.md");
         }
+    }
+
+    fn temp(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("editstudio-setup-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
+    #[test]
+    fn the_skill_is_installed_updated_and_removed_but_edits_are_kept() {
+        let dir = temp("skill");
+        let own = Path::new(r"Z:\nowhere");
+        assert_eq!(install_skill(&dir).unwrap(), "installed");
+        assert_eq!(install_skill(&dir).unwrap(), "current");
+        // An older version that setup wrote is replaced.
+        std::fs::write(dir.join("SKILL.md"), "old skill").unwrap();
+        std::fs::write(dir.join(MARK), fingerprint("old skill")).unwrap();
+        assert_eq!(skill_state(&dir), "outdated");
+        assert_eq!(install_skill(&dir).unwrap(), "updated");
+        // One the person edited is left alone, by setup and by --remove.
+        std::fs::write(dir.join("SKILL.md"), "my own notes").unwrap();
+        assert_eq!(skill_state(&dir), "edited");
+        assert_eq!(install_skill(&dir).unwrap(), "kept: it was edited");
+        if !other_install(own) {
+            assert_eq!(remove_skill(&dir, own).unwrap(), "kept: it was edited");
+            std::fs::write(dir.join("SKILL.md"), SKILL).unwrap();
+            assert_eq!(remove_skill(&dir, own).unwrap(), "removed");
+            assert!(!dir.exists());
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_scoop_shim_names_the_program_it_runs() {
+        let dir = temp("shim");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("editstudio.shim"), "path = \"C:\\scoop\\apps\\editstudio\\current\\editstudio.exe\"\r\n").unwrap();
+        assert_eq!(shim_target(&dir.join("editstudio.shim")), Some(PathBuf::from(r"C:\scoop\apps\editstudio\current\editstudio.exe")));
+        assert_eq!(shim_target(&dir.join("missing.shim")), None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
