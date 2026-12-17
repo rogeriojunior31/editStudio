@@ -32,7 +32,8 @@ Handed a feedback bundle directly? Go to step 5.
 3. **Create or update the project** in `.editstudio/<review-name>/`:
    - first round: `editstudio new .editstudio/<review-name> --title "<title>" --pixel-ratio <r> --page <id>=<png> ...`
    - later rounds: `editstudio add .editstudio/<review-name> <png> --id <id> --replace`
-     for each page whose screenshot changed; leave the others untouched.
+     for each page whose screenshot changed; leave the others untouched. Keep the
+     id: the person then compares the new screenshot with the one they reviewed.
 
    Add `--context '{"url": "...", "route": "..."}'` with `add` when it helps you
    map the page back to code.
