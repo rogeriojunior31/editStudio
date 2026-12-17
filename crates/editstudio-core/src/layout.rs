@@ -642,7 +642,7 @@ pub fn constrain_layout_rect(r: RectF, canvas: Size) -> RectF {
 pub fn resize_layout_rect(r: RectF, dx: f64, dy: f64, handle: usize, canvas: Size) -> Result<RectF> {
     require(handle < 8, "Unknown resize handle")?;
     let r = constrain_layout_rect(r, canvas);
-    if handle % 2 == 0 {
+    if handle.is_multiple_of(2) {
         let left = handle == 0 || handle == 6;
         let top = handle == 0 || handle == 2;
         let fixed = (if left { r.right() } else { r.left() }, if top { r.bottom() } else { r.top() });

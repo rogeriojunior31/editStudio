@@ -414,10 +414,10 @@ fn active_parent_movements(layout: Option<&LayoutState>) -> HashMap<(i32, i32, i
             continue;
         }
         let key = note_source_key(m.source);
-        if active.contains_key(&key) {
-            ambiguous.insert(key);
+        if let std::collections::hash_map::Entry::Vacant(e) = active.entry(key) {
+            e.insert(m);
         } else {
-            active.insert(key, m);
+            ambiguous.insert(key);
         }
     }
     for key in ambiguous {

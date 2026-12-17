@@ -163,7 +163,7 @@ pub fn add(review: &mut Review, page: Option<&str>, spot: Option<Spot>, text: &s
         review.notes.push(text.clone());
         return Ok(json!({ "note": { "id": format!("review-{}", review.notes.len()), "kind": "review", "comment": text } }));
     };
-    let index = page_index(&review, page)?;
+    let index = page_index(review, page)?;
     let page = &mut review.pages[index];
     let text = comment(text, true)?;
     let area = canvas(page);
@@ -237,12 +237,12 @@ pub fn list(project: &Path, page: Option<&str>) -> Outcome {
 }
 
 pub fn edit(review: &mut Review, page: Option<&str>, id: &str, text: &str) -> Outcome {
-    if let Some(index) = review_note_index(&review, id) {
+    if let Some(index) = review_note_index(review, id) {
         let index = index?;
         review.notes[index] = comment(text, true)?;
         return Ok(json!({ "note": { "id": id, "kind": "review", "comment": review.notes[index] } }));
     }
-    let (p, i) = find_note(&review, page, id)?;
+    let (p, i) = find_note(review, page, id)?;
     let note = &mut review.pages[p].notes[i];
     // A move may have no words; every other note needs some.
     note.comment = comment(text, note.movement_source.is_none())?;
@@ -253,11 +253,11 @@ pub fn edit(review: &mut Review, page: Option<&str>, id: &str, text: &str) -> Ou
 }
 
 pub fn remove(review: &mut Review, page: Option<&str>, id: &str) -> Outcome {
-    if let Some(index) = review_note_index(&review, id) {
+    if let Some(index) = review_note_index(review, id) {
         let removed = review.notes.remove(index?);
         return Ok(json!({ "removed": id, "comment": removed }));
     }
-    let (p, i) = find_note(&review, page, id)?;
+    let (p, i) = find_note(review, page, id)?;
     let note_id = review.pages[p].notes[i].id.clone();
     let was_move = review.pages[p].notes[i].movement_source.is_some();
     review.pages[p].remove_note(&note_id)?;
@@ -277,7 +277,7 @@ pub enum Destination {
 }
 
 pub fn move_block(review: &mut Review, page: Option<&str>, from: Source, to: Destination, text: &str) -> Outcome {
-    let index = page_index(&review, page)?;
+    let index = page_index(review, page)?;
     let page = &mut review.pages[index];
     let text = comment(text, false)?;
     let (from, label) = match from {

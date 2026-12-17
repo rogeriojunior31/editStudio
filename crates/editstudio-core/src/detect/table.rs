@@ -120,7 +120,7 @@ fn axes(lines: &[Rule]) -> Vec<i32> {
     values.sort_unstable();
     let mut unique: Vec<i32> = Vec::new();
     for v in values {
-        if unique.last().map_or(true, |&u| v - u > 3) {
+        if unique.last().is_none_or(|&u| v - u > 3) {
             unique.push(v);
         }
     }

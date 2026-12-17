@@ -93,9 +93,9 @@ fn annotations_follow_visible_content_across_moves_and_manual_cuts() {
 
     let whole = Note::rect(Rect::new(10, 10, 60, 40), "whole");
     let parent_moved = moved(&before, "1234", rf(50.0, 50.0, 90.0, 60.0));
-    assert_eq!(rect_of(&remap_notes(&[whole.clone()], &before, &parent_moved)[0]), Rect::new(50, 50, 90, 60));
+    assert_eq!(rect_of(&remap_notes(std::slice::from_ref(&whole), &before, &parent_moved)[0]), Rect::new(50, 50, 90, 60));
     let partly = moved(&before, "1", rf(90.0, 70.0, 30.0, 20.0));
-    assert_eq!(rect_of(&remap_notes(&[whole.clone()], &before, &partly)[0]), Rect::new(10, 10, 60, 40));
+    assert_eq!(rect_of(&remap_notes(std::slice::from_ref(&whole), &before, &partly)[0]), Rect::new(10, 10, 60, 40));
 }
 
 #[test]
@@ -107,7 +107,7 @@ fn fractional_component_annotations_follow_without_drift() {
     let frame = Note::rect(aligned_rect(layout_bounds(&before, &cell)), "frame");
     let mut after = before.clone();
     transform_layout_group(&mut after, &cell, rf(75.5, 52.25, 72.75, 48.5));
-    let notes = remap_notes(&[frame.clone()], &before, &after);
+    let notes = remap_notes(std::slice::from_ref(&frame), &before, &after);
     assert_eq!(rect_of(&notes[0]), aligned_rect(layout_bounds(&after, &cell)));
     let mut next = after.clone();
     transform_layout_group(&mut next, &cell, rf(90.125, 70.875, 31.375, 20.625));
@@ -116,14 +116,14 @@ fn fractional_component_annotations_follow_without_drift() {
 
     let f = rect_of(&frame);
     let wider = Note::rect(Rect::new(f.x - 1, f.y - 1, f.w + 2, f.h + 2), "wider");
-    assert_eq!(rect_of(&remap_notes(&[wider.clone()], &before, &after)[0]), rect_of(&wider));
+    assert_eq!(rect_of(&remap_notes(std::slice::from_ref(&wider), &before, &after)[0]), rect_of(&wider));
     let arbitrary = Note::rect(Rect::new(70, 50, 80, 55), "arbitrary");
     assert_eq!(rect_of(&remap_notes(&[arbitrary], &before, &after)[0]), Rect::new(70, 50, 80, 55));
     // An outer group enclosing different transforms must not capture a note.
     let mut partly = before.clone();
     let inner = group_id(&partly, "inner");
     transform_layout_group(&mut partly, &inner, rf(10.0, 80.0, 20.5, 15.25));
-    assert_eq!(rect_of(&remap_notes(&[frame.clone()], &before, &partly)[0]), f);
+    assert_eq!(rect_of(&remap_notes(std::slice::from_ref(&frame), &before, &partly)[0]), f);
 }
 
 #[test]

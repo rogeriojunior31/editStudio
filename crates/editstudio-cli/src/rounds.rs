@@ -189,7 +189,7 @@ pub fn add(review: &mut Review, image_path: &Path, args: AddArgs) -> Outcome {
             page.context = context;
             page.pixel_ratio = pixel_ratio.unwrap_or(1.0);
             let at = match &args.after {
-                Some(after) => page_index(&review, Some(after))? + 1,
+                Some(after) => page_index(review, Some(after))? + 1,
                 None => review.pages.len(),
             };
             review.pages.insert(at, page);
@@ -201,7 +201,7 @@ pub fn add(review: &mut Review, image_path: &Path, args: AddArgs) -> Outcome {
 }
 
 pub fn remove(review: &mut Review, id: &str) -> Outcome {
-    let index = page_index(&review, Some(id))?;
+    let index = page_index(review, Some(id))?;
     if review.pages.len() == 1 {
         return Err(Failure::invalid("a project keeps at least one page"));
     }
