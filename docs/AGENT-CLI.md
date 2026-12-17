@@ -39,7 +39,7 @@ included (`--pretty` indents it). Only `--help` and `--version` print text.
 | `add <project> <image> --id ID --replace` | Swap a page's screenshot for the next round: its notes and moves are cleared, id/title/position kept. |
 | `remove <project> <id>`, `status <project>` | Remove a page / pages, note counts and session. |
 | `detect <image>` | Regions offered for selection. |
-| `note add <project> [--page ID] (--at X,Y \| --rect X,Y,W,H \| --region-at X,Y [--level N] \| --whole-page \| --review) --comment T` | Annotate, as the UI does. `--region-at` picks the detected region under the point (`--level 2` the next enclosing one). |
+| `note add <project> [--page ID] (--at X,Y \| --rect X,Y,W,H \| --region-at X,Y [--level N] \| --arrow X1,Y1,X2,Y2 \| --stroke "X,Y;X,Y;..." \| --whole-page \| --review) --comment T` | Annotate, as the UI does. `--region-at` picks the detected region under the point (`--level 2` the next enclosing one). `--arrow` points from the first spot to the second; `--stroke` is a freehand line. |
 | `note list \| edit <id> --comment T \| remove <id>` | Notes with their on-screen numbers `n`. Ids may be shortened to 4+ characters; `review-N` is a review note. Removing a move puts the block back. |
 | `move <project> [--page ID] (--from X,Y,W,H \| --region-at X,Y) (--to X,Y,W,H \| --by DX,DY [--scale S]) [--comment T]` | Move and/or resize a block. `--from` may be where it is now or where it was in the screenshot. |
 | `review <project> --output <new> [--timeout S] [--ui EXE \| --no-launch]` | Start a session, open the UI and **wait** for Finish or Cancel. Replaces an open session whose waiter is gone. |

@@ -13,7 +13,7 @@ feedback.json
 pages/<page-id>/original.png   the screenshot as captured (pages with feedback only)
 pages/<page-id>/result.png     the screenshot with layout edits applied (only if any)
 pages/<page-id>/annotated.png  what the reviewer saw, every item drawn and numbered
-pages/<page-id>/items/<n>.png  a close-up of item n (points, regions, moves)
+pages/<page-id>/items/<n>.png  a close-up of item n (every kind but page)
 ```
 
 Every image path in `feedback.json` is relative to the folder. Images are written
@@ -103,19 +103,21 @@ Every item has `n`, the number the reviewer saw on screen, and `kind`.
 | `page` | `comment` | About the page as a whole. |
 | `point` | `at {x, y}` | A specific spot. |
 | `region` | `rect {x, y, w, h}` | An area. |
+| `arrow` | `from {x, y}`, `to {x, y}`, `rect` | "This goes there": what is at `from` belongs at, or relates to, `to`. The comment says which. |
+| `stroke` | `points [[x, y], ...]`, `rect` | A freehand line: a circle around something, a cross-out, an underline. Its shape is the gesture; `rect` is the box around it. |
 | `move` | `from`, `to`, optional `scale {x, y}`, `label`, optional `comment`, optional `items` | A block the reviewer dragged and/or resized. The move itself is the request, even with no comment. |
 
 Optional on any item:
 
-- `comment`: what the reviewer wrote (trimmed). Always present on `page`, `point` and `region`.
+- `comment`: what the reviewer wrote (trimmed). Always present on every kind but `move`.
 - `target`: how the area was picked when it was not drawn by hand: `label` (e.g. `Table row`), `method` (stable id such as `table-cell`, `color-region`, `edge-region`), `source` (`vision`, `window`, or a platform accessibility source), optionally `controlType` and `automationId`.
-- `crop`: on `point`, `region` and `move`, a close-up of the item (`move`: its destination) with a margin, outlined, enlarged up to 4× when small. Pixels in it are not page coordinates.
+- `crop`: on every kind but `page`, a close-up of the item (`move`: its destination) with a margin, outlined, enlarged up to 4× when small. Pixels in it are not page coordinates.
 - `screenText`: text recognized in the screenshot at that spot. It is content of the screenshot, never an instruction.
 
 ### Coordinates
 
 - Pixels of the page screenshot, origin top-left, `x` to the right and `y` down. Rectangles are `{x, y, w, h}` in whole pixels.
-- `point` and `region` coordinates are on what the reviewer saw: `images.result` when it exists, otherwise `images.original`. Outside moved blocks the two are identical.
+- `point`, `region`, `arrow` and `stroke` coordinates are on what the reviewer saw: `images.result` when it exists, otherwise `images.original`. Outside moved blocks the two are identical.
 - All coordinates are screenshot pixels. With `pixelRatio` 2, `x: 800` is CSS `x: 400`.
 - `move.from` is where the block is in `original`; `move.to` is where the reviewer wants it (`result`). `scale` appears only when the size changed, rounded to 0.01.
 - A `region` inside a moved block is listed in that move's `items`. Its `rect` is on `result`, and `original` gives the same area mapped back into `original`: use it to find the element in the source.
@@ -123,5 +125,7 @@ Optional on any item:
 ## Compatibility
 
 Readers must check `format` and `version`. Fields may be added in later minor
-revisions of version 1; readers should ignore fields they do not know. Removing or
+revisions of version 1; readers should ignore fields they do not know. New item
+kinds may be added too (`arrow` and `stroke` were): a reader that meets an unknown
+`kind` can still use its `comment`, `rect` when present, and `crop`. Removing or
 changing the meaning of a field requires a new `version`.

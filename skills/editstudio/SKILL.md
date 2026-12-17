@@ -61,6 +61,8 @@ Handed a feedback bundle directly? Go to step 5.
    - `n` is the number on screen; refer to items by it.
    - Coordinates are pixels of `images.result` when present, else
      `images.original`. With `pixelRatio`, divide by it for CSS/logical pixels.
+   - An `arrow` relates what is at `from` to `to` (usually "put it there"); a
+     `stroke` is a freehand circle, cross-out or underline: its `rect` is the area.
    - A `move` is a request even without a comment: the element at `from` goes to
      `to`, resized by `scale {x, y}`. Regions nested in a move carry `original`, the
      same area in the original screenshot; use it to find the element.
