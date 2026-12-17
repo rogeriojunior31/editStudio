@@ -36,6 +36,8 @@ export type Page = {
   look: string;
   /** Sprite sheet or GIF: where each frame is, clip by clip. */
   animation: { clips: Clip[] } | null;
+  /** The web page it was taken from (http, https or file URL), if any. */
+  url: string | null;
   /** The screenshot of the round before, with the notes made on it. */
   previous: { size: { w: number; h: number }; notes: Note[]; createdAt: string } | null;
 };
@@ -96,6 +98,7 @@ export const api = {
   redo: () => invoke<Edit>("redo"),
   finish: () => invoke<{ output: string; project: Project }>("finish"),
   cancel: () => invoke<Edit>("cancel"),
+  openUrl: (url: string) => invoke("open_url", { url }),
 };
 
 /** URL of a page image as it looks now (moves applied). */

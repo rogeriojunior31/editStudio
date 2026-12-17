@@ -416,6 +416,26 @@ fn finish(state: State<AppState>) -> Reply {
     }
 }
 
+/// Opens a page's address in the person's own browser. Only web addresses:
+/// a file URL could start a program.
+#[tauri::command]
+fn open_url(url: String) -> Reply {
+    let lower = url.to_ascii_lowercase();
+    if !(lower.starts_with("http://") || lower.starts_with("https://")) || url.chars().any(char::is_control) {
+        return Err(json!({ "code": "invalid_arguments", "message": "Only http and https addresses open." }));
+    }
+    let opened = if cfg!(windows) {
+        // The shell's URL handler: the default browser, never a program by name.
+        std::process::Command::new("rundll32").args(["url.dll,FileProtocolHandler", &url]).spawn()
+    } else if cfg!(target_os = "macos") {
+        std::process::Command::new("open").arg(&url).spawn()
+    } else {
+        std::process::Command::new("xdg-open").arg(&url).spawn()
+    };
+    opened.map_err(|e| json!({ "code": "io_error", "message": format!("Could not open the browser: {e}") }))?;
+    Ok(json!({ "opened": url }))
+}
+
 #[tauri::command]
 fn cancel(state: State<AppState>) -> Reply {
     let guard = state.open.lock().unwrap();
@@ -490,7 +510,8 @@ pub fn run() {
             undo,
             redo,
             finish,
-            cancel
+            cancel,
+            open_url
         ])
         .run(tauri::generate_context!())
         .expect("editStudio failed to start");

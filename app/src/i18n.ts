@@ -45,6 +45,7 @@ const en = {
   "player.play": "Play",
   "player.pause": "Pause",
   "player.frame": "Frame",
+  "page.openUrl": "Open the live page in your browser",
   "compare.off": "Edit",
   "compare.side": "Side by side",
   "compare.slider": "Slider",

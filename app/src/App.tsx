@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { BoxSelect, MoveUpRight, PenLine, Search as CommandIcon, Maximize, MousePointer2, Move, Redo2, Send, SquareDashedMousePointer, Undo2, CheckCircle2, FolderOpen } from "lucide-react";
+import { BoxSelect, ExternalLink, Globe, MoveUpRight, PenLine, Search as CommandIcon, Maximize, MousePointer2, Move, Redo2, Send, SquareDashedMousePointer, Undo2, CheckCircle2, FolderOpen } from "lucide-react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { api, asError, type ApiError, type NewNote, type Project, type Rect, type Smart, type XY } from "./api";
@@ -64,6 +64,39 @@ function Welcome({ onOpen, error, loading }: { onOpen(): void; error: string | n
         )}
       </div>
     </div>
+  );
+}
+
+/** Where the page was taken from: host and path, opening the live page on click. */
+function PageUrl({ url }: { url: string }) {
+  let shown = url;
+  try {
+    const u = new URL(url);
+    shown = u.protocol === "file:" ? decodeURIComponent(u.pathname.split("/").pop() ?? url) : u.host + (u.pathname === "/" ? "" : u.pathname);
+  } catch {
+    /* not a URL the browser understands: show it as it is */
+  }
+  const web = /^https?:\/\//i.test(url);
+  if (!web) {
+    return (
+      <span className="page-url" title={url}>
+        <Globe />
+        <span className="page-url-text">{shown}</span>
+      </span>
+    );
+  }
+  return (
+    <button
+      className="page-url"
+      title={`${t("page.openUrl")}: ${url}`}
+      tabIndex={-1}
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={() => void api.openUrl(url).catch(() => undefined)}
+    >
+      <Globe />
+      <span className="page-url-text">{shown}</span>
+      <ExternalLink className="page-url-open" />
+    </button>
   );
 }
 
@@ -277,6 +310,7 @@ export function App() {
           <span className="brand-title" data-tauri-drag-region>{project.title}</span>
           <span className="brand-sep" data-tauri-drag-region>/</span>
           <span className="brand-page" data-tauri-drag-region>{page.title}</span>
+          {page.url && <PageUrl url={page.url} />}
         </div>
 
         <div className="tools" role="toolbar">

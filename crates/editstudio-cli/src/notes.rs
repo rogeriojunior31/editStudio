@@ -187,6 +187,8 @@ pub fn page_view(page: &Page) -> Value {
         "regions": selectable_regions(page),
         "hasFeedback": page.has_feedback(),
         "animation": page.animation,
+        // The web page it was taken from, when it was.
+        "url": page.context.as_ref().and_then(|c| c["url"].as_str()).filter(|u| crate::web::is_url(u)),
         "previous": page.previous.as_ref().map(|prev| {
             // Its notes are listed against its own image, as they were made.
             let before = Page { image: prev.image.clone(), notes: prev.notes.clone(), layout: None, previous: None, ..page.clone() };
