@@ -18,8 +18,8 @@ name = "editstudio"
 path = "src/main.rs"
 
 [dependencies]
-editstudio-core = { path = "../editstudio-core", version = "0.1.0" }
-editstudio-ocr = { path = "../editstudio-ocr", version = "0.1.0" }
+editstudio-core.workspace = true
+editstudio-ocr.workspace = true
 clap = { version = "4", features = ["derive", "env"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif"] }
 serde_json = { version = "1", features = ["preserve_order"] }
@@ -31,4 +31,4 @@ base64 = "0.23.1"
 windows = { version = "0.62", features = ["Win32_System_Registry", "Win32_UI_WindowsAndMessaging", "Win32_Foundation"] }
 
 [dev-dependencies]
-editstudio-core = { path = "../editstudio-core", version = "0.1.0" }
+editstudio-core.workspace = true

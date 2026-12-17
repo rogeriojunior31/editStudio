@@ -43,3 +43,18 @@ jobs:
         run: |
           if (-not $env:CARGO_REGISTRY_TOKEN) { Write-Host "No CARGO_REGISTRY_TOKEN secret: skipping crates.io."; exit 0 }
           cargo publish --workspace --locked
+      # Scoop reads bucket/editstudio.json from main: point it at this release's
+      # zip (package.ps1 wrote its version, URL and hash).
+      - name: Update the Scoop manifest on main
+        shell: pwsh
+        run: |
+          Copy-Item bucket/editstudio.json "$env:RUNNER_TEMP/editstudio.json"
+          git fetch --depth 1 origin main
+          git checkout -f -B main origin/main
+          Copy-Item "$env:RUNNER_TEMP/editstudio.json" bucket/editstudio.json
+          git diff --quiet -- bucket/editstudio.json
+          if (-not $LASTEXITCODE) { Write-Host "The manifest is already current."; exit 0 }
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "chore(scoop): point the bucket at $env:GITHUB_REF_NAME" -- bucket/editstudio.json
+          git push origin main

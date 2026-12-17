@@ -2,6 +2,14 @@
 resolver = "2"
 members = ["crates/*", "app/src-tauri"]
 
+# The crates depend on each other at the workspace version: when bumping
+# [workspace.package] version, bump these four with it.
+[workspace.dependencies]
+editstudio-core = { path = "crates/editstudio-core", version = "0.1.0" }
+editstudio-ocr = { path = "crates/editstudio-ocr", version = "0.1.0" }
+editstudio-segment = { path = "crates/editstudio-segment", version = "0.1.0" }
+editstudio-cli = { package = "editstudio", path = "crates/editstudio-cli", version = "0.1.0" }
+
 [workspace.package]
 version = "0.1.0"
 edition = "2021"

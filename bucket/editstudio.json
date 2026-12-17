@@ -7,7 +7,7 @@
     "architecture": {
         "64bit": {
             "url": "https://github.com/rogeriojunior31/editStudio/releases/download/v0.1.0/editStudio-0.1.0-windows-x64.zip",
-            "hash": "d5770a46ac34aa422b6f09784246d8fd5bcc829a11061ff3aa0773e49b581363"
+            "hash": "0c198d64255866ff0fde3a7d3edb952572476454f087107d1e14158be88a9bdc"
         }
     },
     "bin": "editstudio.exe",
@@ -23,7 +23,10 @@
     "autoupdate": {
         "architecture": {
             "64bit": {
-                "url": "https://github.com/rogeriojunior31/editStudio/releases/download/v$version/editStudio-$version-windows-x64.zip"
+                "url": "https://github.com/rogeriojunior31/editStudio/releases/download/v$version/editStudio-$version-windows-x64.zip",
+                "hash": {
+                    "url": "$url.sha256"
+                }
             }
         }
     }

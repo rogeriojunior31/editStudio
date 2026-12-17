@@ -10,7 +10,7 @@ keywords = ["segmentation", "mobilesam", "onnx", "screenshot"]
 categories = ["multimedia::images", "computer-vision"]
 
 [dependencies]
-editstudio-core = { path = "../editstudio-core", version = "0.1.0" }
+editstudio-core.workspace = true
 image = { version = "0.25", default-features = false, features = ["png"] }
 ndarray = "0.17"
 # Static ONNX Runtime from the prebuilt download; no DLLs to copy or ship.

@@ -11,6 +11,10 @@ $repo = Split-Path -Parent $PSScriptRoot
 if (-not $Out) { $Out = "$repo\dist" }
 $version = (Select-String -Path "$repo\Cargo.toml" -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
 $name = "editStudio-$version-windows-x64"
+# The crates' versions of each other ([workspace.dependencies]) must match.
+$stale = Select-String -Path "$repo\Cargo.toml" -Pattern '^editstudio-[a-z]+ = \{.*version = "([^"]+)"' |
+    Where-Object { $_.Matches[0].Groups[1].Value -ne $version }
+if ($stale) { throw "Cargo.toml: bump [workspace.dependencies] to $version too:`n$($stale.Line -join "`n")" }
 New-Item -ItemType Directory -Force $Out | Out-Null
 
 function Write-Sha256($file) {
@@ -61,8 +65,9 @@ Write-Sha256 $zip
 $manifest = "$repo\bucket\editstudio.json"
 $hash = (Get-Content "$zip.sha256").Split(" ")[0]
 $json = Get-Content -Raw $manifest
-$json = $json -replace '"version": "[^"]*"', "`"version`": `"$version`""
-$json = $json -replace 'download/v[^/]+/editStudio-[^-]+-windows-x64\.zip', "download/v$version/$name.zip"
+$json = $json -replace '(?m)^    "version": "[^"]*"', "    `"version`": `"$version`""
+# Only literal versions (digits): autoupdate's v$version placeholders stay.
+$json = $json -replace 'download/v\d[^/]*/editStudio-\d[^-]*-windows-x64\.zip', "download/v$version/$name.zip"
 $json = $json -replace '"hash": "[0-9a-f]{64}"', "`"hash`": `"$hash`""
 [IO.File]::WriteAllText($manifest, $json)
 Write-Host "bucket\editstudio.json now points at $name.zip (commit it with the release)"
