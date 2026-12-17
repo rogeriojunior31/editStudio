@@ -22,7 +22,7 @@ function Write-Sha256($file) {
 }
 
 Write-Host "Building the editstudio command..."
-cargo build --release --locked -p editstudio-cli --manifest-path "$repo\Cargo.toml"
+cargo build --release --locked -p editstudio --manifest-path "$repo\Cargo.toml"
 if ($LASTEXITCODE) { throw "cargo build failed" }
 # The installer ships the command beside the app (Tauri "external binary").
 $bin = "$repo\app\src-tauri\binaries"
@@ -54,3 +54,13 @@ if (Test-Path $zip) { Remove-Item -Force $zip }
 Compress-Archive -Path "$stage\*" -DestinationPath $zip
 Remove-Item -Recurse -Force $stage
 Write-Sha256 $zip
+
+# The Scoop manifest (bucket\editstudio.json) points at this version's zip.
+$manifest = "$repo\bucket\editstudio.json"
+$hash = (Get-Content "$zip.sha256").Split(" ")[0]
+$json = Get-Content -Raw $manifest
+$json = $json -replace '"version": "[^"]*"', "`"version`": `"$version`""
+$json = $json -replace 'download/v[^/]+/editStudio-[^-]+-windows-x64\.zip', "download/v$version/$name.zip"
+$json = $json -replace '"hash": "[0-9a-f]{64}"', "`"hash`": `"$hash`""
+[IO.File]::WriteAllText($manifest, $json)
+Write-Host "bucket\editstudio.json now points at $name.zip (commit it with the release)"

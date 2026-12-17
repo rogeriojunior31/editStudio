@@ -150,6 +150,24 @@ Windows 10 ou 11.
 
 Os executáveis ainda não são assinados, então o SmartScreen do Windows pode avisar na primeira vez (*Mais informações → Executar assim mesmo*). O arquivo `.sha256` ao lado de cada download serve para conferir.
 
+**Scoop.**
+
+```powershell
+scoop bucket add editstudio https://github.com/rogeriojunior31/editStudio
+scoop install editstudio
+```
+
+Para atualizar: `scoop update editstudio`. A skill do agente também é instalada; o PATH fica por conta do atalho do próprio Scoop.
+
+**Cargo.** Compila do código, precisa do Rust:
+
+```powershell
+cargo install editstudio editstudio-app
+editstudio setup --no-path
+```
+
+`editstudio-app` é a janela de revisão; ela fica ao lado do `editstudio` na pasta bin do Cargo, onde o comando a encontra. O `setup` instala a skill do agente.
+
 **Portátil.** `editStudio-<versão>-windows-x64.zip` tem os mesmos arquivos: descompacte e rode `powershell -ExecutionPolicy Bypass -File install.ps1`, ou deixe a pasta onde quiser e rode `editstudio setup` de dentro dela.
 
 **Pelo código-fonte**, com [Rust](https://rustup.rs) e [Node.js](https://nodejs.org), num clone deste repositório:
@@ -192,7 +210,7 @@ cd app && npm run tauri dev
 scripts\package.ps1         # o instalador e o zip portátil, em dist\
 ```
 
-Enviar uma tag como `v0.2.0` (a versão do `Cargo.toml`) compila o zip no GitHub Actions e publica o release.
+Enviar uma tag como `v0.2.0` (a versão do `Cargo.toml`) compila o instalador e o zip no GitHub Actions, publica o release e, com um secret `CARGO_REGISTRY_TOKEN`, os crates. Faça commit do `bucket\editstudio.json` que o `package.ps1` atualiza para o Scoop ver a nova versão.
 
 ## Créditos
 

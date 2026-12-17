@@ -1,0 +1,30 @@
+{
+    "version": "0.1.0",
+    "description": "Visual review rounds with AI agents: mark up screenshots, the agent gets exact pixel feedback.",
+    "homepage": "https://github.com/rogeriojunior31/editStudio",
+    "license": "MIT",
+    "notes": "editStudio's agent skill is installed for Claude Code (~/.claude/skills/editstudio). Run 'editstudio doctor' to check the setup.",
+    "architecture": {
+        "64bit": {
+            "url": "https://github.com/rogeriojunior31/editStudio/releases/download/v0.1.0/editStudio-0.1.0-windows-x64.zip",
+            "hash": "d5770a46ac34aa422b6f09784246d8fd5bcc829a11061ff3aa0773e49b581363"
+        }
+    },
+    "bin": "editstudio.exe",
+    "shortcuts": [
+        [
+            "editstudio-app.exe",
+            "editStudio"
+        ]
+    ],
+    "post_install": "& \"$dir\\editstudio.exe\" setup --no-path | Out-Null",
+    "pre_uninstall": "& \"$dir\\editstudio.exe\" setup --remove --no-path | Out-Null",
+    "checkver": "github",
+    "autoupdate": {
+        "architecture": {
+            "64bit": {
+                "url": "https://github.com/rogeriojunior31/editStudio/releases/download/v$version/editStudio-$version-windows-x64.zip"
+            }
+        }
+    }
+}
