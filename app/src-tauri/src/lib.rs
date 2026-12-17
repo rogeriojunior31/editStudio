@@ -15,7 +15,9 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
+
+mod smart;
 use tauri::http::Response;
 use tauri::{Manager, State};
 
@@ -62,6 +64,7 @@ struct AppState {
     open: Mutex<Option<Open>>,
     /// The project folder given on the command line (`<exe> <project>`).
     launch: Mutex<Option<PathBuf>>,
+    smart: Arc<smart::Smart>,
 }
 
 type Reply = Result<Value, Value>;
@@ -177,6 +180,7 @@ fn open_project(state: State<AppState>, path: PathBuf) -> Reply {
     };
     let open = load(&path)?;
     let v = view(&open);
+    state.smart.start();
     *state.open.lock().unwrap() = Some(open);
     Ok(v)
 }
@@ -196,7 +200,7 @@ fn poll(state: State<AppState>) -> Reply {
         open.review = fresh.review;
         open.images.clear();
     }
-    Ok(json!({ "reloaded": reloaded, "project": view(open) }))
+    Ok(json!({ "reloaded": reloaded, "project": view(open), "smart": state.smart.status() }))
 }
 
 #[derive(Deserialize)]
@@ -266,6 +270,48 @@ fn move_block(state: State<AppState>, page: String, from: Box4, to: Box4, commen
     edit(&state, |r| {
         notes::move_block(r, Some(&page), Source::Rect(from.rect()), Destination::Rect(to.rect()), comment.as_deref().unwrap_or(""))
     })
+}
+
+/// The page as it looks now (moves applied) and its look fingerprint.
+fn current_image(state: &AppState, page: &str) -> Option<(u64, Arc<image::RgbaImage>)> {
+    let guard = state.open.lock().unwrap();
+    let p = guard.as_ref()?.review.page(page)?;
+    let image = match &p.layout {
+        Some(l) if !editstudio_core::layout::layout_movements(l).is_empty() => render_layout(&p.image, l),
+        _ => p.image.clone(),
+    };
+    Some((look(&p.layout), Arc::new(image)))
+}
+
+fn page_look(state: &AppState, page: &str) -> Option<u64> {
+    let guard = state.open.lock().unwrap();
+    guard.as_ref()?.review.page(page).map(|p| look(&p.layout))
+}
+
+/// Prepares a page for smart select in the background (once per look).
+#[tauri::command]
+async fn prepare_page(app: tauri::AppHandle, page: String) -> Result<(), ()> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let Some(look) = page_look(&state, &page) else { return };
+        state.smart.prepare(&page, look, || current_image(&state, &page).map(|(_, i)| (*i).clone()));
+    })
+    .await
+    .map_err(|_| ())
+}
+
+/// Objects under a point, smallest first; `null` while smart select is not ready.
+#[tauri::command]
+async fn objects_at(app: tauri::AppHandle, page: String, x: i32, y: i32) -> Result<Value, ()> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let look = page_look(&state, &page)?;
+        let found = state.smart.objects_at(&page, look, Point::new(x, y))?;
+        Some(Value::Array(found.into_iter().map(notes::rect_json).collect()))
+    })
+    .await
+    .map(|v| v.unwrap_or(Value::Null))
+    .map_err(|_| ())
 }
 
 /// Shrinks a loosely drawn box to the content inside it, on the page as it looks now.
@@ -392,6 +438,8 @@ pub fn run() {
             remove_note,
             move_block,
             snap_rect,
+            prepare_page,
+            objects_at,
             undo,
             redo,
             finish,

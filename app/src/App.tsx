@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { BoxSelect, Maximize, MousePointer2, Move, Redo2, Send, SquareDashedMousePointer, Undo2, CheckCircle2, FolderOpen } from "lucide-react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { api, asError, type ApiError, type NewNote, type Project, type Rect, type XY } from "./api";
+import { api, asError, type ApiError, type NewNote, type Project, type Rect, type Smart, type XY } from "./api";
 import { Canvas, type Tool } from "./Canvas";
 import { NotesPanel } from "./NotesPanel";
 import { PagesPanel } from "./PagesPanel";
@@ -74,6 +74,7 @@ export function App() {
   const [pointer, setPointer] = useState<XY | null>(null);
   const [zoom, setZoom] = useState(100);
   const [fitSignal, setFitSignal] = useState(0);
+  const [smart, setSmart] = useState<Smart>({ state: "starting" });
   const toastTimer = useRef<number>(undefined);
 
   const flash = useCallback((text: string) => {
@@ -113,6 +114,7 @@ export function App() {
         const r = await api.poll();
         setProject((cur) => (cur && JSON.stringify(cur) === JSON.stringify(r.project) ? cur : r.project));
         if (r.reloaded) flash(t("status.reloaded"));
+        setSmart((cur) => (JSON.stringify(cur) === JSON.stringify(r.smart) ? cur : r.smart));
       } catch {
         /* folder briefly unavailable; next poll retries */
       }
@@ -121,6 +123,11 @@ export function App() {
   }, [project !== null, flash]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const page = project?.pages.find((p) => p.id === pageId) ?? null;
+
+  // Prepare the page on screen for smart select once the model is ready (and after moves).
+  useEffect(() => {
+    if (page && smart.state === "ready") api.preparePage(page.id).catch(() => undefined);
+  }, [page?.id, page?.look, smart.state]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function run(call: Promise<{ project: Project }>): Promise<ApiError | null> {
     try {
@@ -285,6 +292,11 @@ export function App() {
           {page.pixelRatio !== 1 && <> · @<span className="num">{page.pixelRatio}</span>x</>}
         </span>
         <span>{pointer ? <span className="num">{pointer.x}, {pointer.y}</span> : "—"}</span>
+        <span title={smart.state === "unavailable" ? smart.reason : undefined}>
+          {smart.state === "downloading"
+            ? t("smart.downloading", { p: Math.floor((smart.done / smart.total) * 100) })
+            : t(`smart.${smart.state}` as Key)}
+        </span>
         <span className="spacer" />
         <span>
           <kbd>Ctrl</kbd> + wheel zoom · <kbd>Space</kbd> drag to pan

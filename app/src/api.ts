@@ -45,6 +45,11 @@ export type Project = {
   canRedo: boolean;
 };
 
+export type Smart =
+  | { state: "starting" | "ready" }
+  | { state: "downloading"; done: number; total: number }
+  | { state: "unavailable"; reason: string };
+
 export type ApiError = {
   code: string;
   message: string;
@@ -64,12 +69,14 @@ type Edit = { project: Project; result?: { note?: Note } };
 export const api = {
   launchPath: () => invoke<string | null>("launch_path"),
   open: (path: string) => invoke<Project>("open_project", { path }),
-  poll: () => invoke<{ reloaded: boolean; project: Project }>("poll"),
+  poll: () => invoke<{ reloaded: boolean; project: Project; smart: Smart }>("poll"),
   addNote: (page: string | null, note: NewNote, comment: string, ownership?: "child" | "standalone") =>
     invoke<Edit>("add_note", { page, note, comment, ownership: ownership ?? null }),
   editNote: (page: string | null, id: string, comment: string) => invoke<Edit>("edit_note", { page, id, comment }),
   removeNote: (page: string | null, id: string) => invoke<Edit>("remove_note", { page, id }),
   moveBlock: (page: string, from: Rect, to: Rect) => invoke<Edit>("move_block", { page, from, to, comment: null }),
+  objectsAt: (page: string, x: number, y: number) => invoke<Rect[] | null>("objects_at", { page, x, y }),
+  preparePage: (page: string) => invoke<void>("prepare_page", { page }),
   snapRect: (page: string, rect: Rect) => invoke<Rect | null>("snap_rect", { page, rect }),
   undo: () => invoke<Edit>("undo"),
   redo: () => invoke<Edit>("redo"),
