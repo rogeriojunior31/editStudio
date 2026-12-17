@@ -76,10 +76,12 @@ impl Page {
             None => create_layout(self.size(), &self.candidates)?,
         };
         let mut after = before.clone();
-        let existing = after
-            .groups
-            .iter()
-            .find(|g| g.origin != GroupOrigin::Canvas && layout_bounds(&after, &g.id) == from)
+        // The block drawn at `from` now; else a moved block that started at `from`
+        // (its place in the original screenshot, which is now a hole).
+        let movable = || after.groups.iter().filter(|g| g.origin != GroupOrigin::Canvas);
+        let existing = movable()
+            .find(|g| layout_bounds(&after, &g.id) == from)
+            .or_else(|| movable().find(|g| g.original_bounds == Some(from) && layout_bounds(&after, &g.id) != from))
             .map(|g| g.id.clone());
         let id = match existing {
             Some(id) => id,

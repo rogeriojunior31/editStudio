@@ -198,6 +198,9 @@ fn move_region_reuses_detected_blocks_and_updates_its_note() {
     assert_eq!(mv["label"], "Table");
     assert_eq!(mv["comment"], "Lower");
     assert_eq!(mv["to"], json!({ "x": 90, "y": 70, "w": 60, "h": 40 }));
+    // Naming it by where it started (now a hole) still means the same block.
+    assert_eq!(p.move_region(rf(10.0, 10.0, 60.0, 40.0), rf(95.0, 75.0, 60.0, 40.0), "Moved", "").unwrap(), id);
+    assert_eq!(layout_movements(p.layout.as_ref().unwrap()).len(), 1);
     // A hand-made cut where nothing was detected.
     p.move_region(rf(100.0, 5.0, 20.0, 20.0), rf(0.0, 100.0, 20.0, 20.0), "Badge", "").unwrap();
     assert_eq!(layout_movements(p.layout.as_ref().unwrap()).len(), 2);
