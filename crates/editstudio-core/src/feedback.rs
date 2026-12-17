@@ -68,9 +68,7 @@ impl FeedbackBundle {
             std::fs::write(path, bytes)?;
         }
         let text = serde_json::to_string_pretty(&self.json).map_err(std::io::Error::other)?;
-        let tmp = dir.join("feedback.json.tmp");
-        std::fs::write(&tmp, text)?;
-        std::fs::rename(tmp, dir.join("feedback.json"))
+        crate::fsutil::write_atomic(&dir.join("feedback.json"), text.as_bytes())
     }
 }
 
@@ -318,6 +316,9 @@ pub fn export_review(review: &Review) -> Result<FeedbackBundle, ExportError> {
         entry.insert("id".into(), json!(page.id));
         entry.insert("title".into(), json!(page.title));
         entry.insert("size".into(), json!({ "w": page.image.width(), "h": page.image.height() }));
+        if page.pixel_ratio != 1.0 {
+            entry.insert("pixelRatio".into(), json!(page.pixel_ratio));
+        }
         entry.insert("images".into(), Value::Object(images));
         if let Some(context) = &page.context {
             entry.insert("context".into(), context.clone());

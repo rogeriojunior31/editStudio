@@ -3,6 +3,7 @@
 pub mod detect;
 pub mod feedback;
 pub mod follow;
+pub mod fsutil;
 pub mod geometry;
 pub mod layout;
 pub mod note;

@@ -46,7 +46,7 @@ fn notes_export_as_numbered_items_in_page_pixels() {
         Note::rect(Rect::new(10, 20, 30, 40), "Make this bold"),
     ];
     home.context = Some(json!({ "url": "http://localhost:3000/" }));
-    let review = Review { title: "Landing".into(), notes: vec!["Use the brand blue everywhere".into()], pages: vec![home, page("settings")] };
+    let review = Review { title: "Landing".into(), notes: vec!["Use the brand blue everywhere".into()], pages: vec![home, page("settings")], ..Default::default() };
     let bundle = export(&review);
     let j = &bundle.json;
     assert_eq!(j["format"], "editstudio-feedback");
@@ -84,7 +84,7 @@ fn moves_carry_from_to_scale_label_and_children_in_original_space() {
     let table_note =
         Note { movement_source: Some(rf(10.0, 10.0, 60.0, 40.0)), ..Note::rect(Rect::new(80, 60, 60, 40), "Move the table down-right") };
     p.notes = vec![child, table_note];
-    let bundle = export(&Review { title: "t".into(), notes: vec![], pages: vec![p] });
+    let bundle = export(&Review { title: "t".into(), notes: vec![], pages: vec![p], ..Default::default() });
     let items = &bundle.json["pages"][0]["items"];
     assert_eq!(
         items[0],
@@ -122,7 +122,7 @@ fn detected_targets_are_described_but_manual_ones_are_not() {
     let mut n = Note::rect(Rect::new(10, 10, 30, 20), "Cell");
     n.target = Target::vision("table-cell", "Table cell");
     p.notes = vec![n, Note::point(Point::new(1, 1), "x")];
-    let items = export(&Review { title: "t".into(), notes: vec![], pages: vec![p] }).json["pages"][0]["items"].clone();
+    let items = export(&Review { title: "t".into(), notes: vec![], pages: vec![p], ..Default::default() }).json["pages"][0]["items"].clone();
     assert_eq!(items[0]["target"], json!({ "label": "Table cell", "method": "table-cell", "source": "vision" }));
     assert!(items[1].get("target").is_none());
 }
@@ -140,7 +140,7 @@ fn export_is_blocked_with_precise_issues() {
     p.notes = vec![blank.clone(), unsure.clone()];
     let mut bad = page("bad/id");
     bad.notes = vec![Note::global("ok")];
-    let err = export_review(&Review { title: "t".into(), notes: vec!["  ".into()], pages: vec![p, bad] }).unwrap_err();
+    let err = export_review(&Review { title: "t".into(), notes: vec!["  ".into()], pages: vec![p, bad], ..Default::default() }).unwrap_err();
     let reasons: Vec<(&str, Option<&str>)> = err.0.iter().map(|i| (i.reason, i.note_id.as_deref())).collect();
     assert!(reasons.contains(&("empty_review_note", None)));
     assert!(reasons.contains(&("empty_comment", Some(blank.id.as_str()))));
@@ -153,7 +153,7 @@ fn export_is_blocked_with_precise_issues() {
 fn bundle_writes_images_then_json() {
     let mut p = page("home");
     p.notes = vec![Note::global("hello")];
-    let bundle = export(&Review { title: "t".into(), notes: vec![], pages: vec![p] });
+    let bundle = export(&Review { title: "t".into(), notes: vec![], pages: vec![p], ..Default::default() });
     let dir = std::env::temp_dir().join(format!("editstudio-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     bundle.write_to(&dir).unwrap();
@@ -193,7 +193,7 @@ fn move_region_reuses_detected_blocks_and_updates_its_note() {
     let again = p.move_region(rf(80.0, 60.0, 60.0, 40.0), rf(90.0, 70.0, 60.0, 40.0), "Moved", "Lower").unwrap();
     assert_eq!(again, id);
     assert_eq!(layout_movements(p.layout.as_ref().unwrap()).len(), 1);
-    let items = export(&Review { title: "t".into(), notes: vec![], pages: vec![p.clone()] }).json["pages"][0]["items"].clone();
+    let items = export(&Review { title: "t".into(), notes: vec![], pages: vec![p.clone()], ..Default::default() }).json["pages"][0]["items"].clone();
     let mv = items.as_array().unwrap().iter().find(|i| i["kind"] == "move").unwrap().clone();
     assert_eq!(mv["label"], "Table");
     assert_eq!(mv["comment"], "Lower");

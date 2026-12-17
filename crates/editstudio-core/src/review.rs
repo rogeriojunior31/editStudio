@@ -14,6 +14,8 @@ pub struct Review {
     /// Comments that apply across pages (shared components, global style).
     pub notes: Vec<String>,
     pub pages: Vec<Page>,
+    /// Revision this review was loaded at (0: never saved). Saving checks it.
+    pub revision: u64,
 }
 
 impl Review {

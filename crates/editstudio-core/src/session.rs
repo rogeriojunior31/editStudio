@@ -11,13 +11,18 @@
 
 use crate::feedback::{export_review, ExportError};
 use crate::note::{timestamp, unique_id};
-use crate::project::{load_project, save_project, ProjectError};
+use crate::fsutil::{write_atomic, ProjectLock};
+use crate::project::{load_project, save_locked, ProjectError};
 use crate::review::Review;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
 pub const SESSION_FILE: &str = "session.json";
+/// Written only by the process waiting on the session, every few seconds.
+pub const WAITER_FILE: &str = "waiter.json";
+/// A waiter silent for longer than this is gone (killed, crashed, timed out).
+pub const WAITER_STALE_SECS: i64 = 15;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -98,9 +103,7 @@ pub fn read_session(project: &Path) -> Result<Option<Session>, SessionError> {
 }
 
 fn write_session(project: &Path, session: &Session) -> Result<(), SessionError> {
-    let tmp = project.join(format!("{SESSION_FILE}.tmp"));
-    std::fs::write(&tmp, serde_json::to_vec_pretty(session).map_err(std::io::Error::other)?)?;
-    std::fs::rename(tmp, project.join(SESSION_FILE))?;
+    write_atomic(&project.join(SESSION_FILE), &serde_json::to_vec_pretty(session).map_err(std::io::Error::other)?)?;
     Ok(())
 }
 
@@ -111,6 +114,45 @@ fn set_status(project: &Path, mut session: Session, status: SessionStatus) -> Re
     Ok(session)
 }
 
+/// The process waiting on a session: proof that an agent is still listening.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Waiter {
+    pub session: String,
+    pub pid: u32,
+    pub heartbeat_at: String,
+}
+
+impl Waiter {
+    /// Whether it beat recently enough to still be waiting.
+    pub fn alive(&self) -> bool {
+        chrono::DateTime::parse_from_rfc3339(&self.heartbeat_at)
+            .is_ok_and(|t| (chrono::Utc::now() - t.with_timezone(&chrono::Utc)).num_seconds() <= WAITER_STALE_SECS)
+    }
+}
+
+pub fn read_waiter(project: &Path) -> Option<Waiter> {
+    serde_json::from_slice(&std::fs::read(project.join(WAITER_FILE)).ok()?).ok()
+}
+
+/// Called by the waiting process every couple of seconds.
+pub fn heartbeat(project: &Path, session_id: &str) -> Result<(), SessionError> {
+    let waiter = Waiter { session: session_id.to_owned(), pid: std::process::id(), heartbeat_at: timestamp() };
+    write_atomic(&project.join(WAITER_FILE), &serde_json::to_vec_pretty(&waiter).map_err(std::io::Error::other)?)?;
+    Ok(())
+}
+
+/// Whether someone is still waiting on `session`. A session younger than the
+/// stale limit counts as waited on (its waiter may not have beaten yet).
+pub fn waited_on(project: &Path, session: &Session) -> bool {
+    match read_waiter(project).filter(|w| w.session == session.id) {
+        Some(w) => w.alive(),
+        None => chrono::DateTime::parse_from_rfc3339(&session.created_at).is_ok_and(|t| {
+            (chrono::Utc::now() - t.with_timezone(&chrono::Utc)).num_seconds() <= WAITER_STALE_SECS
+        }),
+    }
+}
+
 fn open_session(project: &Path) -> Result<Session, SessionError> {
     match read_session(project)? {
         Some(s) if s.status == SessionStatus::Open => Ok(s),
@@ -119,10 +161,17 @@ fn open_session(project: &Path) -> Result<Session, SessionError> {
 }
 
 /// Starts a session that will write its feedback to `output` (must not exist).
+///
+/// An open session nobody waits on any more (see [`waited_on`]) is expired and
+/// replaced; one still waited on is [`SessionError::Busy`].
 pub fn start_session(project: &Path, output: &Path) -> Result<Session, SessionError> {
     load_project(project)?;
+    let _lock = ProjectLock::acquire(project)?;
     if let Some(s) = read_session(project)?.filter(|s| s.status == SessionStatus::Open) {
-        return Err(SessionError::Busy(s));
+        if waited_on(project, &s) {
+            return Err(SessionError::Busy(s));
+        }
+        set_status(project, s, SessionStatus::Expired)?;
     }
     if output.exists() {
         return Err(SessionError::OutputExists(output.to_path_buf()));
@@ -136,24 +185,28 @@ pub fn start_session(project: &Path, output: &Path) -> Result<Session, SessionEr
 
 /// Saves `review` into the project, exports it to the session's output and marks
 /// the session submitted. Nothing is marked when export is refused.
-pub fn submit_review(project: &Path, review: &Review) -> Result<Session, SessionError> {
+///
+/// Returns the session and the project's new revision.
+pub fn submit_review(project: &Path, review: &Review) -> Result<(Session, u64), SessionError> {
+    let bundle = export_review(review).map_err(SessionError::NotExportable)?;
+    let _lock = ProjectLock::acquire(project)?;
     let session = open_session(project)?;
     if session.output.exists() {
         return Err(SessionError::OutputExists(session.output));
     }
-    let bundle = export_review(review).map_err(SessionError::NotExportable)?;
-    save_project(review, project)?;
+    let revision = save_locked(review, project)?;
     bundle.write_to(&session.output)?;
-    set_status(project, session, SessionStatus::Submitted)
+    Ok((set_status(project, session, SessionStatus::Submitted)?, revision))
 }
 
 /// Like [`submit_review`] for the project as saved on disk.
 pub fn submit_session(project: &Path) -> Result<Session, SessionError> {
     let review = load_project(project)?;
-    submit_review(project, &review)
+    submit_review(project, &review).map(|(session, _)| session)
 }
 
 pub fn cancel_session(project: &Path) -> Result<Session, SessionError> {
+    let _lock = ProjectLock::acquire(project)?;
     let session = open_session(project)?;
     set_status(project, session, SessionStatus::Cancelled)
 }
@@ -161,6 +214,7 @@ pub fn cancel_session(project: &Path) -> Result<Session, SessionError> {
 /// Called by the waiting side when it gives up, so a late submit is refused
 /// instead of producing feedback nobody reads.
 pub fn expire_session(project: &Path) -> Result<Session, SessionError> {
+    let _lock = ProjectLock::acquire(project)?;
     let session = open_session(project)?;
     set_status(project, session, SessionStatus::Expired)
 }

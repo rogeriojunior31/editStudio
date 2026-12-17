@@ -8,6 +8,7 @@
 //! Image paths are derived from page ids, never read from the JSON.
 
 use crate::detect::Candidate;
+use crate::fsutil::{write_atomic, ProjectLock};
 use crate::geometry::{Rect, Size};
 use crate::layout::{export_layout, import_layout, LayoutError};
 use crate::note::{Note, Shape, MAX_NOTES};
@@ -16,7 +17,8 @@ use crate::review::{valid_page_id, Review, MAX_COMMENT_CHARS, MAX_PAGES};
 use crate::MAX_PIXELS;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::hash::{Hash, Hasher};
 use std::fmt;
 use std::path::Path;
 
@@ -35,6 +37,8 @@ pub enum ProjectError {
     Image(String),
     Layout { page_id: String, error: LayoutError },
     Invalid(String),
+    /// Someone else saved the project since it was loaded: reload, reapply, save.
+    Conflict { expected: u64, found: u64 },
 }
 
 impl fmt::Display for ProjectError {
@@ -45,6 +49,10 @@ impl fmt::Display for ProjectError {
             ProjectError::Image(e) => write!(f, "invalid page image: {e}"),
             ProjectError::Layout { page_id, error } => write!(f, "invalid layout on page {page_id}: {error}"),
             ProjectError::Invalid(e) => write!(f, "invalid project: {e}"),
+            ProjectError::Conflict { expected, found } => write!(
+                f,
+                "the project changed since it was loaded (revision {found}, expected {expected}): reload it and apply the change again"
+            ),
         }
     }
 }
@@ -72,6 +80,9 @@ fn invalid<T>(message: impl Into<String>) -> Result<T, ProjectError> {
 struct ProjectFile {
     format: String,
     version: u32,
+    /// Bumped on every save; a save based on an older revision is refused.
+    #[serde(default)]
+    revision: u64,
     title: String,
     notes: Vec<String>,
     pages: Vec<PageFile>,
@@ -83,6 +94,11 @@ struct PageFile {
     id: String,
     title: String,
     created_at: String,
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    pixel_ratio: f64,
+    /// Fingerprint of the page image, so unchanged images are not rewritten.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    image_hash: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     context: Option<Value>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -90,6 +106,47 @@ struct PageFile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     layout: Option<Value>,
     notes: Vec<Note>,
+}
+
+fn one() -> f64 {
+    1.0
+}
+
+fn is_one(v: &f64) -> bool {
+    *v == 1.0
+}
+
+/// What a save needs from the project as it is on disk.
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct DiskState {
+    #[serde(default)]
+    revision: u64,
+    #[serde(default)]
+    pages: Vec<DiskPage>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DiskPage {
+    id: String,
+    #[serde(default)]
+    image_hash: Option<String>,
+}
+
+fn disk_state(dir: &Path) -> Result<DiskState, ProjectError> {
+    match std::fs::read(dir.join(PROJECT_FILE)) {
+        Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(DiskState::default()),
+        Err(e) => Err(e.into()),
+    }
+}
+
+fn image_hash(image: &image::RgbaImage) -> String {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (image.width(), image.height()).hash(&mut h);
+    image.as_raw().hash(&mut h);
+    format!("{:016x}", h.finish())
 }
 
 fn image_path(id: &str) -> String {
@@ -154,11 +211,41 @@ fn check_page(page: &Page) -> Result<(), ProjectError> {
     Ok(())
 }
 
-/// Saves the review into `dir` (created if needed). Images are written first,
-/// `project.json` last via a rename; images of removed pages are then deleted.
-pub fn save_project(review: &Review, dir: &Path) -> Result<(), ProjectError> {
+/// Saves the review into `dir` (created if needed) and returns the new
+/// revision; store it in `review.revision` to save again later.
+///
+/// Refused with [`ProjectError::Conflict`] when the project on disk is not at
+/// `review.revision` (someone else saved in between). Changed images are
+/// written first, `project.json` last, both atomically; images of removed
+/// pages are then deleted.
+pub fn save_project(review: &Review, dir: &Path) -> Result<u64, ProjectError> {
+    let _lock = ProjectLock::acquire(dir)?;
+    save_locked(review, dir)
+}
+
+/// Loads, changes and saves the project as one step no other process can
+/// interleave with. When `change` fails nothing is saved.
+pub fn update_project<T, E: From<ProjectError>>(
+    dir: &Path,
+    change: impl FnOnce(&mut Review) -> Result<T, E>,
+) -> Result<T, E> {
+    let _lock = ProjectLock::acquire(dir).map_err(ProjectError::from)?;
+    let mut review = load_project(dir)?;
+    let out = change(&mut review)?;
+    save_locked(&review, dir)?;
+    Ok(out)
+}
+
+/// [`save_project`] for callers already holding the project lock.
+pub(crate) fn save_locked(review: &Review, dir: &Path) -> Result<u64, ProjectError> {
     check_review(review)?;
+    let disk = disk_state(dir)?;
+    if disk.revision != review.revision {
+        return Err(ProjectError::Conflict { expected: review.revision, found: disk.revision });
+    }
+    let saved: HashMap<String, Option<String>> = disk.pages.into_iter().map(|p| (p.id, p.image_hash)).collect();
     let mut pages = Vec::with_capacity(review.pages.len());
+    let mut changed = Vec::new();
     for page in &review.pages {
         let layout = match &page.layout {
             Some(l) => Some(
@@ -166,31 +253,37 @@ pub fn save_project(review: &Review, dir: &Path) -> Result<(), ProjectError> {
             ),
             None => None,
         };
+        let hash = image_hash(&page.image);
+        if saved.get(&page.id) != Some(&Some(hash.clone())) || !dir.join(image_path(&page.id)).is_file() {
+            changed.push(page);
+        }
         pages.push(PageFile {
             id: page.id.clone(),
             title: page.title.clone(),
             created_at: page.created_at.clone(),
+            pixel_ratio: page.pixel_ratio,
+            image_hash: Some(hash),
             context: page.context.clone(),
             candidates: page.candidates.clone(),
             layout,
             notes: page.notes.clone(),
         });
     }
+    let revision = review.revision + 1;
     let file = ProjectFile {
         format: FORMAT.into(),
         version: VERSION,
+        revision,
         title: review.title.clone(),
         notes: review.notes.clone(),
         pages,
     };
     let text = serde_json::to_string_pretty(&file)?;
     std::fs::create_dir_all(dir.join("pages"))?;
-    for page in &review.pages {
-        std::fs::write(dir.join(image_path(&page.id)), png(&page.image)?)?;
+    for page in changed {
+        write_atomic(&dir.join(image_path(&page.id)), &png(&page.image)?)?;
     }
-    let tmp = dir.join(format!("{PROJECT_FILE}.tmp"));
-    std::fs::write(&tmp, text)?;
-    std::fs::rename(&tmp, dir.join(PROJECT_FILE))?;
+    write_atomic(&dir.join(PROJECT_FILE), text.as_bytes())?;
     // Remove images of pages no longer in the project.
     let keep: HashSet<String> = review.pages.iter().map(|p| format!("{}.png", p.id)).collect();
     for entry in std::fs::read_dir(dir.join("pages"))? {
@@ -200,7 +293,7 @@ pub fn save_project(review: &Review, dir: &Path) -> Result<(), ProjectError> {
             std::fs::remove_file(entry.path())?;
         }
     }
-    Ok(())
+    Ok(revision)
 }
 
 fn load_image(path: &Path) -> Result<image::RgbaImage, ProjectError> {
@@ -235,7 +328,8 @@ pub fn load_project(dir: &Path) -> Result<Review, ProjectError> {
     if file.version != VERSION {
         return invalid(format!("unsupported project version {}", file.version));
     }
-    let mut review = Review { title: file.title, notes: file.notes, pages: Vec::with_capacity(file.pages.len()) };
+    let mut review =
+        Review { title: file.title, notes: file.notes, pages: Vec::with_capacity(file.pages.len()), revision: file.revision };
     if file.pages.len() > MAX_PAGES {
         return invalid(format!("at most {MAX_PAGES} pages"));
     }
@@ -259,6 +353,7 @@ pub fn load_project(dir: &Path) -> Result<Review, ProjectError> {
             layout,
             candidates: p.candidates,
             context: p.context,
+            pixel_ratio: p.pixel_ratio,
             created_at: p.created_at,
         });
     }

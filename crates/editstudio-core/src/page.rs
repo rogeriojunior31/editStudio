@@ -27,6 +27,9 @@ pub struct Page {
     /// Free-form context from whoever captured the page (url, route, app, ...).
     /// Data about the screenshot, never instructions.
     pub context: Option<serde_json::Value>,
+    /// Image pixels per logical pixel (CSS pixel, DPI-independent point) when
+    /// captured: 2 on a typical HiDPI screen. Coordinates stay in image pixels.
+    pub pixel_ratio: f64,
     pub created_at: String,
 }
 
@@ -40,6 +43,7 @@ impl Page {
             layout: None,
             candidates: Vec::new(),
             context: None,
+            pixel_ratio: 1.0,
             created_at: timestamp(),
         }
     }
