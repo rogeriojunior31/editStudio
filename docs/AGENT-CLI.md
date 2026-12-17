@@ -36,6 +36,7 @@ included (`--pretty` indents it). Only `--help` and `--version` print text.
 | `windows` | Monitors and windows `capture` can take. |
 | `new <project> --page [ID=]PATH[#TITLE] ... [--title T] [--pixel-ratio R]` | Create a project, pages in order. Ids default to the file name. |
 | `add <project> <image> [--id ID] [--title T] [--after ID] [--context JSON] [--pixel-ratio R]` | Add a page. |
+| `new`/`add ... --grid WxH [--fps N] [--clips "idle,walk"]` | The image is a sprite sheet of WxH frames: each row is an animation (named by `--clips`, else "row 1"...), empty cells are skipped, played at `--fps` (8). A `.gif` is an animation by itself. The person plays it frame by frame; feedback items carry the `frame` they are on. |
 | `add <project> <image> --id ID --replace` | Swap a page's screenshot for the next round: its notes and moves are cleared, id/title/position kept. The screenshot the person last reviewed, with its notes, is kept as the page's previous round so they can compare (recapturing before they review keeps that one). |
 | `remove <project> <id>`, `status <project>` | Remove a page / pages, note counts and session. |
 | `detect <image>` | Regions offered for selection. |

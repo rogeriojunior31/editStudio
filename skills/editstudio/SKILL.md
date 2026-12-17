@@ -36,7 +36,9 @@ Handed a feedback bundle directly? Go to step 5.
      id: the person then compares the new screenshot with the one they reviewed.
 
    Add `--context '{"url": "...", "route": "..."}'` with `add` when it helps you
-   map the page back to code.
+   map the page back to code. Sprites: pass a sheet with `--grid <frame W>x<frame H>`
+   (one animation per row, `--clips "idle,walk"` to name them) or a `.gif`, so the
+   person can play it; items then name their `frame`.
 
 4. **Review.** Start
    `editstudio review .editstudio/<review-name> --output .editstudio/<review-name>-round-<N>`
