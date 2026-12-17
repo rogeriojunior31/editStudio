@@ -15,7 +15,17 @@ use std::time::{Duration, Instant};
 use tungstenite::stream::MaybeTlsStream;
 use tungstenite::{Message, WebSocket};
 
+/// The color scheme pages are asked for (`prefers-color-scheme`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Theme {
+    /// Whatever the computer uses.
+    System,
+    Light,
+    Dark,
+}
+
 /// The page and how to take it.
+#[derive(Clone)]
 pub struct Page {
     pub url: String,
     /// Browser window in CSS pixels.
@@ -27,6 +37,45 @@ pub struct Page {
     /// Extra settle time after the page loads, for fonts and animations.
     pub wait: Duration,
     pub browser: Option<PathBuf>,
+    pub theme: Theme,
+}
+
+impl Page {
+    /// These settings, for another URL.
+    pub fn at(&self, url: &str) -> Page {
+        Page { url: url.to_owned(), ..self.clone() }
+    }
+}
+
+/// http, https and file URLs: what `capture --url` and `new`/`add` load as web pages.
+pub fn is_url(text: &str) -> bool {
+    let lower = text.trim_start().to_ascii_lowercase();
+    ["http://", "https://", "file://"].iter().any(|s| lower.starts_with(s))
+}
+
+/// How a page was taken, for the agent: what it asked for and what it got.
+pub fn describe(page: &Page, shot: &Shot) -> Value {
+    let mut source = json!({
+        "url": page.url,
+        "viewport": { "w": page.viewport.0, "h": page.viewport.1 },
+        "fullPage": page.full,
+        "browser": shot.browser.display().to_string(),
+    });
+    if page.theme != Theme::System {
+        source["theme"] = json!(if page.theme == Theme::Dark { "dark" } else { "light" });
+    }
+    if shot.truncated {
+        source["truncated"] = json!("the page is taller than one capture holds: the bottom was cut");
+    }
+    if shot.slow {
+        source["stillLoading"] = json!("the page was still loading after 30 s; taken as it was");
+    }
+    source
+}
+
+/// The context a page keeps: where it came from, for the agent reading feedback.
+pub fn context(shot: &Shot) -> Value {
+    json!({ "url": shot.url, "title": shot.title })
 }
 
 pub struct Shot {
@@ -377,6 +426,14 @@ fn take_chromium(page: &Page, path: &Path) -> Result<Shot, Failure> {
         "Emulation.setDeviceMetricsOverride",
         json!({ "width": width, "height": height, "deviceScaleFactor": page.scale, "mobile": false }),
     )?;
+    if page.theme != Theme::System {
+        let scheme = if page.theme == Theme::Dark { "dark" } else { "light" };
+        socket.cdp(
+            s,
+            "Emulation.setEmulatedMedia",
+            json!({ "features": [{ "name": "prefers-color-scheme", "value": scheme }] }),
+        )?;
+    }
 
     let navigation = socket.cdp(s, "Page.navigate", json!({ "url": page.url })).map_err(|e| unreachable(page, e))?;
     if let Some(error) = navigation["errorText"].as_str().filter(|e| !e.is_empty()) {
@@ -452,7 +509,13 @@ user_pref("browser.tabs.warnOnClose", false);
 
 fn take_firefox(page: &Page, path: &Path) -> Result<Shot, Failure> {
     let profile = new_profile()?;
-    std::fs::write(profile.join("user.js"), FIREFOX_PREFS).map_err(|e| Failure::io(format!("{}: {e}", profile.display())))?;
+    let mut prefs = FIREFOX_PREFS.to_owned();
+    if page.theme != Theme::System {
+        // 0 dark, 1 light: what pages see as prefers-color-scheme.
+        let value = if page.theme == Theme::Dark { 0 } else { 1 };
+        prefs.push_str(&format!("user_pref(\"layout.css.prefers-color-scheme.content-override\", {value});\n"));
+    }
+    std::fs::write(profile.join("user.js"), prefs).map_err(|e| Failure::io(format!("{}: {e}", profile.display())))?;
     let mut child = Command::new(path)
         .args(["--headless", "--no-remote", "--profile"])
         .arg(&profile)

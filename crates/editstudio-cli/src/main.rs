@@ -72,33 +72,65 @@ fn parse_cell(text: &str) -> Result<(u32, u32), String> {
     Ok((w, h))
 }
 
-/// The page `capture --url` takes, checked.
-fn web_page(
-    url: String,
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum ThemeArg {
+    /// Whatever this computer uses.
+    System,
+    Light,
+    Dark,
+}
+
+/// How web pages are loaded and taken: `capture --url`, and URLs given to `new`/`add`.
+#[derive(Args)]
+struct WebArgs {
+    /// Browser window for web pages, in CSS pixels.
+    #[arg(long, value_name = "WxH", value_parser = parse_cell, default_value = "1280x800")]
     viewport: (u32, u32),
-    full: bool,
+    /// Only the first screen of a web page, not the whole page.
+    #[arg(long)]
+    viewport_only: bool,
+    /// Device pixels per CSS pixel for web pages (1 to 4); 2 is sharp like a HiDPI screen.
+    #[arg(long, default_value_t = 1.0)]
     scale: f64,
+    /// Color scheme web pages are asked for (prefers-color-scheme).
+    #[arg(long, value_enum, default_value = "system")]
+    theme: ThemeArg,
+    /// Extra milliseconds to wait after a web page loads (fonts, animations).
+    #[arg(long, value_name = "MS", default_value_t = 500)]
     wait: u64,
+    /// Browser for web pages (Firefox, Edge, Chrome...). Default: the default browser, else an installed one.
+    #[arg(long, env = "EDITSTUDIO_BROWSER")]
     browser: Option<PathBuf>,
-) -> Result<capture::Subject, Failure> {
-    let scheme = url.split_once(':').map(|(s, _)| s.to_ascii_lowercase()).unwrap_or_default();
-    if !["http", "https", "file"].contains(&scheme.as_str()) {
-        return Err(Failure::invalid(format!("--url must start with http://, https:// or file:// (got {url:?})")));
+}
+
+impl WebArgs {
+    /// The settings, checked; `url` is filled in per page.
+    fn page(self, url: String) -> Result<editstudio_cli::web::Page, Failure> {
+        use editstudio_cli::web::Theme;
+        if !url.is_empty() && !editstudio_cli::web::is_url(&url) {
+            return Err(Failure::invalid(format!("--url must start with http://, https:// or file:// (got {url:?})")));
+        }
+        if !(1.0..=4.0).contains(&self.scale) {
+            return Err(Failure::invalid("--scale must be between 1 and 4"));
+        }
+        let (w, h) = self.viewport;
+        if !(200..=4000).contains(&w) || !(200..=4000).contains(&h) {
+            return Err(Failure::invalid("--viewport must be between 200x200 and 4000x4000"));
+        }
+        Ok(editstudio_cli::web::Page {
+            url,
+            viewport: self.viewport,
+            full: !self.viewport_only,
+            scale: self.scale,
+            wait: std::time::Duration::from_millis(self.wait.min(60_000)),
+            browser: self.browser,
+            theme: match self.theme {
+                ThemeArg::System => Theme::System,
+                ThemeArg::Light => Theme::Light,
+                ThemeArg::Dark => Theme::Dark,
+            },
+        })
     }
-    if !(1.0..=4.0).contains(&scale) {
-        return Err(Failure::invalid("--scale must be between 1 and 4"));
-    }
-    if !(200..=4000).contains(&viewport.0) || !(200..=4000).contains(&viewport.1) {
-        return Err(Failure::invalid("--viewport must be between 200x200 and 4000x4000"));
-    }
-    Ok(capture::Subject::Url(editstudio_cli::web::Page {
-        url,
-        viewport,
-        full,
-        scale,
-        wait: std::time::Duration::from_millis(wait.min(60_000)),
-        browser,
-    }))
 }
 
 #[derive(Subcommand)]
@@ -109,20 +141,24 @@ enum Command {
         project: PathBuf,
         #[arg(long, default_value = "Review")]
         title: String,
-        /// A screenshot: `[ID=]PATH[#TITLE]`. Repeat in page order. The id defaults to the file name.
-        #[arg(long = "page", value_name = "[ID=]PATH[#TITLE]", required = true)]
+        /// A screenshot `[ID=]PATH[#TITLE]`, or a web page `[ID=]URL` loaded now (title and context
+        /// from the page). Repeat in page order. The id defaults to the file name or the URL's route.
+        #[arg(long = "page", value_name = "[ID=]PATH[#TITLE]|[ID=]URL", required = true)]
         pages: Vec<String>,
         /// Image pixels per logical (CSS) pixel of the screenshots, e.g. 2 on HiDPI.
         #[arg(long)]
         pixel_ratio: Option<f64>,
         #[command(flatten)]
         sheet: SheetArgs,
+        #[command(flatten)]
+        web: WebArgs,
     },
     /// Add a page, or replace a page's screenshot for the next round (--replace).
     Add {
         project: PathBuf,
-        image: PathBuf,
-        /// Page id (default: from the file name).
+        /// A screenshot, or a web page URL (http, https, file) loaded now, with its title and context.
+        image: String,
+        /// Page id (default: from the file name, or the URL's route: / is "home").
         #[arg(long)]
         id: Option<String>,
         #[arg(long)]
@@ -141,6 +177,8 @@ enum Command {
         pixel_ratio: Option<f64>,
         #[command(flatten)]
         sheet: SheetArgs,
+        #[command(flatten)]
+        web: WebArgs,
     },
     /// Remove a page.
     Remove { project: PathBuf, id: String },
@@ -230,21 +268,8 @@ enum Command {
         /// A web page (http, https or file URL), loaded in a headless browser (Firefox or Chromium) and taken whole.
         #[arg(long)]
         url: Option<String>,
-        /// Browser window for --url, in CSS pixels.
-        #[arg(long, value_name = "WxH", value_parser = parse_cell, default_value = "1280x800", requires = "url")]
-        viewport: (u32, u32),
-        /// Only the first screen of the page, not the whole page.
-        #[arg(long, requires = "url")]
-        viewport_only: bool,
-        /// Device pixels per CSS pixel for --url (1 to 4); 2 is sharp like a HiDPI screen.
-        #[arg(long, default_value_t = 1.0, requires = "url")]
-        scale: f64,
-        /// Extra milliseconds to wait after the page loads (fonts, animations).
-        #[arg(long, value_name = "MS", default_value_t = 500, requires = "url")]
-        wait: u64,
-        /// Browser for --url (Firefox, Edge, Chrome...). Default: the default browser, else an installed one.
-        #[arg(long, env = "EDITSTUDIO_BROWSER", requires = "url")]
-        browser: Option<PathBuf>,
+        #[command(flatten)]
+        web: WebArgs,
         /// Keep only this part of the capture: X,Y,W,H.
         #[arg(long, value_name = "X,Y,W,H", value_parser = parse_rect)]
         crop: Option<Rect>,
@@ -434,17 +459,19 @@ fn change(project: &Path, f: impl FnOnce(&mut Review) -> Outcome) -> Outcome {
 fn run(command: Command) -> (String, Outcome) {
     use Command as C;
     let (name, result) = match command {
-        C::New { project, title, pages, pixel_ratio, sheet } => {
-            ("new", rounds::new(&project, title, &pages, pixel_ratio, &sheet.sheet()))
+        C::New { project, title, pages, pixel_ratio, sheet, web } => {
+            let result = web.page(String::new()).and_then(|web| rounds::new(&project, title, &pages, pixel_ratio, &sheet.sheet(), &web));
+            ("new", result)
         }
-        C::Add { project, image, id, title, replace, after, context, pixel_ratio, sheet } => {
+        C::Add { project, image, id, title, replace, after, context, pixel_ratio, sheet, web } => {
             let last_review = editstudio_core::session::read_session(&project)
                 .ok()
                 .flatten()
                 .filter(|s| s.status == editstudio_core::session::SessionStatus::Submitted)
                 .map(|s| s.updated_at);
-            let args = rounds::AddArgs { id, title, replace, context, after, pixel_ratio, last_review, sheet: sheet.sheet() };
-            ("add", change(&project, |r| rounds::add(r, &image, args)))
+            let args = rounds::AddArgs { id, title, replace, context, after, pixel_ratio, last_review };
+            let loaded = web.page(String::new()).and_then(|web| rounds::load(&image, &sheet.sheet(), &web));
+            ("add", loaded.and_then(|loaded| change(&project, |r| rounds::add(r, &image, loaded, args))))
         }
         C::Remove { project, id } => ("remove", change(&project, |r| rounds::remove(r, &id))),
         C::Status { project } => ("status", rounds::status(&project)),
@@ -471,10 +498,10 @@ fn run(command: Command) -> (String, Outcome) {
         C::Export { project, output } => ("export", rounds::export(&project, &output)),
         C::Submit { project } => ("submit", rounds::submit(&project)),
         C::Cancel { project } => ("cancel", rounds::cancel(&project)),
-        C::Capture { window, monitor, url, viewport, viewport_only, scale, wait, browser, crop, output, overwrite } => {
+        C::Capture { window, monitor, url, web, crop, output, overwrite } => {
             let subject = match (window, url) {
                 (Some(w), _) => Ok(capture::Subject::Window(w)),
-                (None, Some(url)) => web_page(url, viewport, !viewport_only, scale, wait, browser),
+                (None, Some(url)) => web.page(url).map(capture::Subject::Url),
                 (None, None) => Ok(capture::Subject::Monitor(monitor)),
             };
             ("capture", subject.and_then(|subject| capture::capture(subject, crop, &output, overwrite)))

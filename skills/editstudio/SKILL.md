@@ -20,13 +20,15 @@ Handed a feedback bundle directly? Go to step 5.
 
 2. **Capture.** Run the project and take real screenshots (PNG) of every page in
    scope: all reachable pages when asked to review "the project", otherwise the
-   ones named. Web pages: `editstudio capture --url <url> --output <png>` takes
-   the whole page in a headless browser; pass its `context` to `add --context`.
+   ones named. Web pages: pass the URL itself as the page (`new ... --page <url>`,
+   `add <project> <url>`); editStudio loads it whole in a headless browser and
+   keeps its URL and title. `--theme light|dark` when the scheme matters.
    Anything else on screen: `editstudio capture --window "<title or app>" --output <png>`
    (`editstudio windows` lists them). Give each page a stable id from the
    route or screen name (`home`, `settings`, `checkout-step-2`; `[A-Za-z0-9._-]`).
    Note each screenshot's **pixel ratio**: `window.devicePixelRatio` for a browser
-   page you shot yourself, `pixelRatio` in the `capture` response. Done when every page in scope has
+   page you shot yourself, `pixelRatio` in the `capture` response (URL pages set
+   it themselves). Done when every page in scope has
    a screenshot of the real running app, showing the state under review, and a
    known pixel ratio.
 

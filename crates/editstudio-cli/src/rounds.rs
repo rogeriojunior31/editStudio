@@ -71,6 +71,29 @@ pub fn load_page_image(path: &Path, sheet: &Sheet) -> Result<(image::RgbaImage, 
 /// A safe, unused page id from a file name: other characters become `-`.
 pub fn id_from_path(path: &Path, taken: &[String]) -> String {
     let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    id_from_name(&stem, taken)
+}
+
+/// A page id from a URL's route: `/` is `home`, `/settings/profile` is
+/// `settings-profile`; a file URL goes by its file name.
+pub fn id_from_url(url: &str, taken: &[String]) -> String {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let rest = rest.split(['?', '#']).next().unwrap_or_default();
+    if url.to_ascii_lowercase().starts_with("file:") {
+        let name = rest.rsplit('/').next().unwrap_or_default();
+        return id_from_path(Path::new(name), taken);
+    }
+    let route = rest.split_once('/').map_or("", |(_, route)| route).trim_matches('/');
+    // Server pages' extensions say nothing about the page: /docs/intro.html is docs-intro.
+    let route = [".html", ".htm", ".php", ".aspx", ".jsp"]
+        .iter()
+        .find_map(|ext| route.strip_suffix(ext))
+        .unwrap_or(route);
+    let name = if route.is_empty() { "home".to_owned() } else { route.replace('/', "-") };
+    id_from_name(&name, taken)
+}
+
+fn id_from_name(stem: &str, taken: &[String]) -> String {
     let mut base: String = stem
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') { c } else { '-' })
@@ -162,7 +185,54 @@ fn page_spec(spec: &str, taken: &[String]) -> Result<(String, PathBuf, Option<St
     Ok((id, path, title))
 }
 
-pub fn new(project: &Path, title: String, specs: &[String], pixel_ratio: Option<f64>, sheet: &Sheet) -> Outcome {
+/// A page about to be made: from an image file, or a web page loaded now.
+pub struct Loaded {
+    image: image::RgbaImage,
+    animation: Option<Animation>,
+    /// From a web page: its URL and title, the browser's pixel ratio, its title.
+    context: Option<Value>,
+    pixel_ratio: Option<f64>,
+    title: Option<String>,
+    /// How the web page was taken.
+    capture: Option<Value>,
+}
+
+pub fn load(target: &str, sheet: &Sheet, web: &crate::web::Page) -> Result<Loaded, Failure> {
+    if crate::web::is_url(target) {
+        let page = web.at(target.trim());
+        let shot = crate::web::take(&page)?;
+        return Ok(Loaded {
+            context: Some(crate::web::context(&shot)),
+            pixel_ratio: Some(page.scale),
+            title: Some(shot.title.trim().to_owned()).filter(|t| !t.is_empty()),
+            capture: Some(crate::web::describe(&page, &shot)),
+            image: shot.image,
+            animation: None,
+        });
+    }
+    let (image, animation) = load_page_image(Path::new(target), sheet)?;
+    Ok(Loaded { image, animation, context: None, pixel_ratio: None, title: None, capture: None })
+}
+
+/// `URL` or `ID=URL`: a web page in `new --page`, else `None`.
+fn url_spec(spec: &str) -> Option<(Option<&str>, &str)> {
+    if crate::web::is_url(spec) {
+        return Some((None, spec));
+    }
+    match spec.split_once('=') {
+        Some((id, url)) if crate::web::is_url(url) && valid_page_id(id) => Some((Some(id), url)),
+        _ => None,
+    }
+}
+
+pub fn new(
+    project: &Path,
+    title: String,
+    specs: &[String],
+    pixel_ratio: Option<f64>,
+    sheet: &Sheet,
+    web: &crate::web::Page,
+) -> Outcome {
     let pixel_ratio = checked_ratio(pixel_ratio)?;
     if project.join(PROJECT_FILE).exists() || project.read_dir().is_ok_and(|mut d| d.next().is_some()) {
         return Err(Failure::new("output_exists", 5, format!("{} already exists and is not empty", project.display())));
@@ -171,17 +241,39 @@ pub fn new(project: &Path, title: String, specs: &[String], pixel_ratio: Option<
         return Err(Failure::invalid(format!("at most {MAX_PAGES} pages")));
     }
     let mut review = Review { title, ..Default::default() };
+    let mut captures = Vec::new();
     for spec in specs {
         let taken: Vec<String> = review.pages.iter().map(|p| p.id.clone()).collect();
-        let (id, path, title) = page_spec(spec, &taken)?;
-        let (image, animation) = load_page_image(&path, sheet)?;
-        let title = title.unwrap_or_else(|| id.clone());
-        let mut page = new_page(image, id, title, animation);
-        page.pixel_ratio = pixel_ratio.unwrap_or(1.0);
+        let (id, target, title) = match url_spec(spec) {
+            Some((id, url)) => {
+                let id = id.map_or_else(|| id_from_url(url, &taken), str::to_owned);
+                if taken.contains(&id) {
+                    return Err(Failure::invalid(format!("duplicate page id {id:?}")));
+                }
+                (id, url.to_owned(), None)
+            }
+            None => {
+                let (id, path, title) = page_spec(spec, &taken)?;
+                (id, path.to_string_lossy().into_owned(), title)
+            }
+        };
+        let loaded = load(&target, sheet, web)?;
+        let title = title.or(loaded.title).unwrap_or_else(|| id.clone());
+        let mut page = new_page(loaded.image, id, title, loaded.animation);
+        page.pixel_ratio = pixel_ratio.or(loaded.pixel_ratio).unwrap_or(1.0);
+        page.context = loaded.context;
+        if let Some(capture) = loaded.capture {
+            captures.push(json!({ "page": page.id, "capture": capture }));
+        }
         review.pages.push(page);
     }
     save_project(&review, project)?;
-    Ok(json!({ "project": absolute(project)?, "pages": review.pages.iter().map(page_summary).collect::<Vec<_>>() }))
+    let mut out =
+        json!({ "project": absolute(project)?, "pages": review.pages.iter().map(page_summary).collect::<Vec<_>>() });
+    if !captures.is_empty() {
+        out["captures"] = json!(captures);
+    }
+    Ok(out)
 }
 
 pub struct AddArgs {
@@ -193,7 +285,6 @@ pub struct AddArgs {
     pub pixel_ratio: Option<f64>,
     /// When the person last finished a review of this project, if ever.
     pub last_review: Option<String>,
-    pub sheet: Sheet,
 }
 
 /// What a replaced page keeps to compare against: the screenshot the person
@@ -217,7 +308,10 @@ pub fn checked_ratio(ratio: Option<f64>) -> Result<Option<f64>, Failure> {
     }
 }
 
-pub fn add(review: &mut Review, image_path: &Path, args: AddArgs) -> Outcome {
+/// Adds the page `load` made of `target` (an image file, or a web page that
+/// brings its own context, pixel ratio and title). Load first: a web page
+/// takes seconds, too long to hold the project.
+pub fn add(review: &mut Review, target: &str, loaded: Loaded, args: AddArgs) -> Outcome {
     let pixel_ratio = checked_ratio(args.pixel_ratio)?;
     let context = args
         .context
@@ -228,9 +322,12 @@ pub fn add(review: &mut Review, image_path: &Path, args: AddArgs) -> Outcome {
     let id = match args.id {
         Some(id) => checked_id(&id)?,
         None if args.replace => return Err(Failure::invalid("--replace needs --id")),
-        None => id_from_path(image_path, &taken),
+        None if crate::web::is_url(target) => id_from_url(target, &taken),
+        None => id_from_path(Path::new(target), &taken),
     };
-    let (image, animation) = load_page_image(image_path, &args.sheet)?;
+    let (image, animation) = (loaded.image, loaded.animation);
+    let context = context.or(loaded.context);
+    let pixel_ratio = pixel_ratio.or(loaded.pixel_ratio);
     let existing = review.pages.iter().position(|p| p.id == id);
     let index = match (existing, args.replace) {
         (Some(_), false) => {
@@ -250,7 +347,8 @@ pub fn add(review: &mut Review, image_path: &Path, args: AddArgs) -> Outcome {
             if review.pages.len() >= MAX_PAGES {
                 return Err(Failure::invalid(format!("at most {MAX_PAGES} pages")));
             }
-            let mut page = new_page(image, id.clone(), args.title.unwrap_or_else(|| id.clone()), animation);
+            let title = args.title.or(loaded.title).unwrap_or_else(|| id.clone());
+            let mut page = new_page(image, id.clone(), title, animation);
             page.context = context;
             page.pixel_ratio = pixel_ratio.unwrap_or(1.0);
             let at = match &args.after {
@@ -262,7 +360,11 @@ pub fn add(review: &mut Review, image_path: &Path, args: AddArgs) -> Outcome {
         }
     };
     let summary = page_summary(&review.pages[index]);
-    Ok(json!({ "page": summary, "position": index + 1, "replaced": args.replace }))
+    let mut out = json!({ "page": summary, "position": index + 1, "replaced": args.replace });
+    if let Some(capture) = loaded.capture {
+        out["capture"] = capture;
+    }
+    Ok(out)
 }
 
 pub fn remove(review: &mut Review, id: &str) -> Outcome {
@@ -503,4 +605,20 @@ fn which(program: &Path) -> bool {
             })
         })
     })
+}
+
+#[cfg(test)]
+mod url_ids {
+    use super::*;
+
+    #[test]
+    fn web_pages_are_named_after_their_route() {
+        let none: Vec<String> = Vec::new();
+        assert_eq!(id_from_url("http://localhost:3000/", &none), "home");
+        assert_eq!(id_from_url("https://site.dev", &none), "home");
+        assert_eq!(id_from_url("http://localhost:3000/settings/profile?tab=2#top", &none), "settings-profile");
+        assert_eq!(id_from_url("http://localhost:8765/docs/intro.html", &none), "docs-intro");
+        assert_eq!(id_from_url("file:///C:/site/about.html", &none), "about");
+        assert_eq!(id_from_url("http://x/", &["home".to_owned()]), "home-2");
+    }
 }

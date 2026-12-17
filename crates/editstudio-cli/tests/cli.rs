@@ -529,4 +529,16 @@ fn a_web_page_by_url_is_taken_whole() {
 
     let (code, out) = run(&[&"capture", &"--url", &"ftp://x", &"--output", &dir.path("x.png")]);
     assert_eq!((code, out["error"]["code"].as_str()), (2, Some("invalid_arguments")));
+
+    // A URL is a page by itself: new and add load it, named after it, with its title and context.
+    let project = dir.path("site");
+    let (code, out) = run(&[&"new", &project, &"--page", &url, &"--viewport-only", &"--theme", &"light", &"--wait", &"0"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!((&out["pages"][0]["id"], &out["pages"][0]["title"]), (&serde_json::json!("tall"), &serde_json::json!("Tall")));
+    assert_eq!(out["captures"][0]["capture"]["theme"], "light");
+    let (code, out) = run(&[&"add", &project, &url, &"--viewport-only", &"--scale", &"2", &"--wait", &"0"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!((&out["page"]["id"], &out["page"]["pixelRatio"]), (&serde_json::json!("tall-2"), &serde_json::json!(2.0)));
+    let saved: Value = serde_json::from_str(&std::fs::read_to_string(project.join("project.json")).unwrap()).unwrap();
+    assert_eq!(saved["pages"][1]["context"], serde_json::json!({ "url": url, "title": "Tall" }));
 }
