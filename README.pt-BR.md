@@ -146,13 +146,11 @@ As coordenadas são pixels da imagem da página; páginas web também levam a UR
 
 Windows 10 ou 11.
 
-**Por um release.** Baixe `editStudio-<versão>-windows-x64.zip` em [Releases](../../releases/latest), descompacte e rode:
+**Instalador (recomendado).** Baixe `editStudio-<versão>-windows-x64-setup.exe` em [Releases](../../releases/latest) e execute. Não precisa de administrador. Ele instala o app de revisão e o comando `editstudio` para o seu usuário, coloca o comando no PATH, instala a skill do Claude Code e adiciona o editStudio ao menu Iniciar. Para desinstalar, vá em *Configurações → Aplicativos*, o que desfaz tudo isso. Depois, num terminal novo: `editstudio doctor`.
 
-```powershell
-powershell -ExecutionPolicy Bypass -File install.ps1
-```
+Os executáveis ainda não são assinados, então o SmartScreen do Windows pode avisar na primeira vez (*Mais informações → Executar assim mesmo*). O arquivo `.sha256` ao lado de cada download serve para conferir.
 
-Ele coloca o `editstudio` e o app de revisão em `%LOCALAPPDATA%\Programs\editStudio`, adiciona essa pasta ao seu PATH, instala a skill do Claude Code e roda `editstudio doctor`. Os executáveis ainda não são assinados, então o Windows pode avisar antes de abrir; o arquivo `.sha256` ao lado do zip serve para conferir o download.
+**Portátil.** `editStudio-<versão>-windows-x64.zip` tem os mesmos arquivos: descompacte e rode `powershell -ExecutionPolicy Bypass -File install.ps1`, ou deixe a pasta onde quiser e rode `editstudio setup` de dentro dela.
 
 **Pelo código-fonte**, com [Rust](https://rustup.rs) e [Node.js](https://nodejs.org), num clone deste repositório:
 
@@ -191,7 +189,7 @@ Vai construir outra interface de revisão? Siga [docs/UI-PROTOCOL.md](docs/UI-PR
 ```sh
 cargo test --workspace      # motor, CLI (os testes web rodam quando há um navegador) e backend do app
 cd app && npm run tauri dev
-scripts\package.ps1         # o zip do release, em dist\
+scripts\package.ps1         # o instalador e o zip portátil, em dist\
 ```
 
 Enviar uma tag como `v0.2.0` (a versão do `Cargo.toml`) compila o zip no GitHub Actions e publica o release.

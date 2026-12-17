@@ -1,42 +1,56 @@
-# Builds editStudio and packs it for a release (Windows x64):
-#   dist\editStudio-<version>-windows-x64.zip and its .sha256.
-# The zip holds the `editstudio` command, the review app beside it, the agent
-# skill and install.ps1, which installs them without Rust or Node.
-# Needs Rust (cargo) and Node.js (npm). Run from anywhere: scripts\package.ps1
+# Builds editStudio and packs it for a release (Windows x64), into dist\:
+#   editStudio-<version>-windows-x64-setup.exe  the installer (no admin rights:
+#       installs for the current user, puts `editstudio` on PATH, installs the
+#       agent skill, adds a Start menu entry and an uninstaller)
+#   editStudio-<version>-windows-x64.zip        the same files, portable
+# each with a .sha256. Needs Rust (cargo) and Node.js (npm).
+# Run from anywhere: scripts\package.ps1
 param([string]$Out)
 $ErrorActionPreference = "Stop"
 $repo = Split-Path -Parent $PSScriptRoot
 if (-not $Out) { $Out = "$repo\dist" }
 $version = (Select-String -Path "$repo\Cargo.toml" -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
 $name = "editStudio-$version-windows-x64"
+New-Item -ItemType Directory -Force $Out | Out-Null
+
+function Write-Sha256($file) {
+    $sha = [Security.Cryptography.SHA256]::Create()
+    $stream = [IO.File]::OpenRead($file)
+    try { $hash = -join ($sha.ComputeHash($stream) | ForEach-Object { $_.ToString("x2") }) } finally { $stream.Dispose() }
+    "$hash  $(Split-Path -Leaf $file)" | Set-Content -Encoding ascii "$file.sha256"
+    Write-Host "$(Split-Path -Leaf $file)  SHA-256 $hash"
+}
 
 Write-Host "Building the editstudio command..."
 cargo build --release --locked -p editstudio-cli --manifest-path "$repo\Cargo.toml"
 if ($LASTEXITCODE) { throw "cargo build failed" }
-Write-Host "Building the review app..."
+# The installer ships the command beside the app (Tauri "external binary").
+$bin = "$repo\app\src-tauri\binaries"
+New-Item -ItemType Directory -Force $bin | Out-Null
+Copy-Item "$repo\target\release\editstudio.exe" "$bin\editstudio-x86_64-pc-windows-msvc.exe" -Force
+
+Write-Host "Building the review app and its installer..."
 Push-Location "$repo\app"
 try {
     npm ci --no-audit --no-fund --silent
     if ($LASTEXITCODE) { throw "npm ci failed" }
-    npm run --silent tauri -- build --no-bundle
+    npm run --silent tauri -- build --config src-tauri/tauri.bundle.json
     if ($LASTEXITCODE) { throw "app build failed" }
 } finally { Pop-Location }
 
+$setup = Get-ChildItem "$repo\target\release\bundle\nsis\*_${version}_x64-setup.exe" | Select-Object -First 1
+if (-not $setup) { throw "the installer was not built" }
+Copy-Item $setup.FullName "$Out\$name-setup.exe" -Force
+Write-Sha256 "$Out\$name-setup.exe"
+
 $stage = Join-Path $Out $name
 if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
-New-Item -ItemType Directory -Force "$stage\skill" | Out-Null
+New-Item -ItemType Directory -Force $stage | Out-Null
 Copy-Item "$repo\target\release\editstudio.exe", "$repo\target\release\editstudio-app.exe" $stage
-Copy-Item "$repo\skills\editstudio" "$stage\skill" -Recurse
 Copy-Item "$repo\scripts\install-release.ps1" "$stage\install.ps1"
 Copy-Item "$repo\README.md", "$repo\README.pt-BR.md", "$repo\LICENSE", "$repo\NOTICE" $stage
-
-$zip = Join-Path $Out "$name.zip"
+$zip = "$Out\$name.zip"
 if (Test-Path $zip) { Remove-Item -Force $zip }
 Compress-Archive -Path "$stage\*" -DestinationPath $zip
-$sha = [Security.Cryptography.SHA256]::Create()
-$stream = [IO.File]::OpenRead($zip)
-try { $hash = -join ($sha.ComputeHash($stream) | ForEach-Object { $_.ToString("x2") }) } finally { $stream.Dispose() }
-"$hash  $name.zip" | Set-Content -Encoding ascii "$zip.sha256"
 Remove-Item -Recurse -Force $stage
-Write-Host "Packed $zip"
-Write-Host "SHA-256 $hash"
+Write-Sha256 $zip

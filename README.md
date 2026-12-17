@@ -146,13 +146,11 @@ Coordinates are pixels of the page image; web pages also carry their URL and the
 
 Windows 10 or 11.
 
-**From a release.** Download `editStudio-<version>-windows-x64.zip` from [Releases](../../releases/latest), unzip it and run:
+**Installer (recommended).** Download `editStudio-<version>-windows-x64-setup.exe` from [Releases](../../releases/latest) and run it. No admin rights needed. It installs the review app and the `editstudio` command for your user, puts the command on your PATH, installs the Claude Code skill and adds editStudio to the Start menu. Uninstall it from *Settings → Apps*, which undoes all of that. Then, in a new terminal: `editstudio doctor`.
 
-```powershell
-powershell -ExecutionPolicy Bypass -File install.ps1
-```
+The executables are not signed yet, so Windows SmartScreen may warn before the first run (*More info → Run anyway*). The `.sha256` file beside each download lets you check it.
 
-It puts `editstudio` and the review app in `%LOCALAPPDATA%\Programs\editStudio`, adds that folder to your PATH, installs the Claude Code skill and runs `editstudio doctor`. The executables are not signed yet, so Windows may warn before running them; the `.sha256` file beside the zip lets you check the download.
+**Portable.** `editStudio-<version>-windows-x64.zip` has the same files: unzip it and run `powershell -ExecutionPolicy Bypass -File install.ps1`, or put the folder anywhere and run `editstudio setup` from it.
 
 **From source**, with [Rust](https://rustup.rs) and [Node.js](https://nodejs.org), in a clone of this repository:
 
@@ -191,7 +189,7 @@ Building another review UI? Follow [docs/UI-PROTOCOL.md](docs/UI-PROTOCOL.md).
 ```sh
 cargo test --workspace      # engine, CLI (web tests run when a browser is installed) and app backend
 cd app && npm run tauri dev
-scripts\package.ps1         # the release zip, in dist\
+scripts\package.ps1         # the installer and the portable zip, in dist\
 ```
 
 Pushing a tag such as `v0.2.0` (the version in `Cargo.toml`) builds the zip on GitHub Actions and publishes the release.
