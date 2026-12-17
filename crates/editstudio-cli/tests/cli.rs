@@ -593,3 +593,26 @@ fn a_web_page_by_url_is_taken_whole() {
     assert_eq!(out["error"]["code"], "page_failed", "{out}");
     assert_ne!(code, 0);
 }
+
+#[test]
+fn review_notes_a_round_delivered_do_not_come_back_in_the_next() {
+    let dir = Dir::new("review-notes");
+    let p = setup(&dir);
+    let review_notes = || run(&[&"note", &"list", &p]).1["reviewNotes"].as_array().unwrap().len();
+    assert_eq!(run(&[&"note", &"add", &p, &"--review", &"--comment", &"Use the brand blue"]).0, 0);
+    let mut child = spawn(&[&"review", &p, &"--output", &dir.path("round-1"), &"--no-launch", &"--timeout", &"30"]);
+    wait_until_open(&p);
+    assert_eq!(run(&[&"submit", &p]).0, 0);
+    let _ = child.wait();
+    // Written after that round was sent: still to deliver.
+    assert_eq!(run(&[&"note", &"add", &p, &"--review", &"--comment", &"And bigger titles"]).0, 0);
+    assert_eq!(review_notes(), 2);
+
+    let mut child = spawn(&[&"review", &p, &"--output", &dir.path("round-2"), &"--no-launch", &"--timeout", &"30"]);
+    wait_until_open(&p);
+    assert_eq!(review_notes(), 1);
+    assert_eq!(run(&[&"submit", &p]).0, 0);
+    let _ = child.wait();
+    let feedback: Value = serde_json::from_str(&std::fs::read_to_string(dir.path("round-2").join("feedback.json")).unwrap()).unwrap();
+    assert_eq!(feedback["notes"], serde_json::json!(["And bigger titles"]));
+}

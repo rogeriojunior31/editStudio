@@ -205,7 +205,8 @@ fn open_session(project: &Path) -> Result<Session, SessionError> {
 pub fn start_session(project: &Path, output: &Path) -> Result<Session, SessionError> {
     load_project(project)?;
     let _lock = ProjectLock::acquire(project)?;
-    if let Some(s) = read_session(project)?.filter(|s| s.status == SessionStatus::Open) {
+    let previous = read_session(project)?;
+    if let Some(s) = previous.clone().filter(|s| s.status == SessionStatus::Open) {
         if waited_on(project, &s) {
             return Err(SessionError::Busy(s));
         }
@@ -214,11 +215,42 @@ pub fn start_session(project: &Path, output: &Path) -> Result<Session, SessionEr
     if output.exists() {
         return Err(SessionError::OutputExists(output.to_path_buf()));
     }
+    if let Some(sent) = previous.filter(|s| s.status == SessionStatus::Submitted) {
+        retire_delivered_notes(project, &sent.output)?;
+    }
     let output = std::path::absolute(output)?;
     let now = timestamp();
     let session = Session { id: unique_id(), status: SessionStatus::Open, output, created_at: now.clone(), updated_at: now };
     write_session(project, &session)?;
     Ok(session)
+}
+
+/// The review-wide notes the last round delivered (its feedback.json `notes`)
+/// belong to that round: the next starts without them, as a replaced page starts
+/// without its notes. Notes written after that round was sent stay. Call with
+/// the project lock held.
+fn retire_delivered_notes(project: &Path, sent: &Path) -> Result<(), SessionError> {
+    let Ok(text) = std::fs::read_to_string(sent.join("feedback.json")) else {
+        return Ok(());
+    };
+    let feedback: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+    let mut delivered: Vec<&str> = feedback["notes"].as_array().into_iter().flatten().filter_map(|n| n.as_str()).collect();
+    if delivered.is_empty() {
+        return Ok(());
+    }
+    let mut review = load_project(project)?;
+    let before = review.notes.len();
+    review.notes.retain(|note| match delivered.iter().position(|d| *d == note.trim()) {
+        Some(i) => {
+            delivered.remove(i);
+            false
+        }
+        None => true,
+    });
+    if review.notes.len() != before {
+        save_locked(&review, project)?;
+    }
+    Ok(())
 }
 
 /// Saves `review` into the project, exports it to the session's output and marks
