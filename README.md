@@ -208,7 +208,7 @@ Agents that use [MCP](https://modelcontextprotocol.io) tools instead of a termin
 | --- | --- |
 | `start_review` | Takes web pages (on several devices, in light or dark) or screenshot files and opens the review window. |
 | `wait_for_feedback` | Waits for the person in short calls that stay under tool timeouts. When they finish, returns the feedback with the annotated screenshots and close-ups as images the model sees. |
-| `next_round` | Reloads the pages that came from URLs, or swaps in new screenshots, and opens the next round in the same window, with before/after compare. |
+| `next_round` | Reloads the pages that came from URLs (all, or only the ones the change touched), or swaps in new screenshots, and opens the next round in the same window, with before/after compare. |
 | `read_feedback`, `capture_screenshot`, `list_windows`, `check_setup` | Read an earlier round, screenshot a window or monitor, list what can be taken, check the installation. |
 
 While the server runs, the window shows the agent as waiting, even between calls. If the client closes, the window shows it as disconnected and the person's work stays saved.

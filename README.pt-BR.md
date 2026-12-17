@@ -208,7 +208,7 @@ Agentes que usam ferramentas [MCP](https://modelcontextprotocol.io) em vez de um
 | --- | --- |
 | `start_review` | Recebe páginas web (em vários dispositivos, no tema claro ou escuro) ou arquivos de print e abre a janela de revisão. |
 | `wait_for_feedback` | Espera a pessoa em chamadas curtas, que ficam abaixo do limite de tempo das ferramentas. Quando ela termina, devolve o feedback com os prints anotados e os close-ups como imagens que o modelo vê. |
-| `next_round` | Recarrega as páginas que vieram de URLs, ou troca por prints novos, e abre a próxima rodada na mesma janela, com comparação antes/depois. |
+| `next_round` | Recarrega as páginas que vieram de URLs (todas, ou só as que a mudança afetou), ou troca por prints novos, e abre a próxima rodada na mesma janela, com comparação antes/depois. |
 | `read_feedback`, `capture_screenshot`, `list_windows`, `check_setup` | Lê uma rodada anterior, tira print de uma janela ou monitor, lista o que dá para capturar, confere a instalação. |
 
 Enquanto o servidor roda, a janela mostra o agente como esperando, inclusive entre as chamadas. Se o cliente fechar, a janela mostra o agente como desconectado, e o trabalho da pessoa continua salvo.
