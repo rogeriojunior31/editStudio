@@ -86,12 +86,39 @@ fn delay(fps: u32) -> u32 {
     (1000 / fps.clamp(1, 60)).max(10)
 }
 
-/// Whether a cell holds nothing but the sheet's background.
+/// Whether a cell holds no sprite of its own: nothing but the sheet's
+/// background, or only a thin strip along one edge that continues into the
+/// next cell (a wing tip or a foot that spills over from the neighbour).
 fn blank(image: &RgbaImage, cell: Rect, background: Rgba<u8>) -> bool {
-    let close = |a: Rgba<u8>| {
-        a[3] < 8 || (0..4).all(|i| (a[i] as i32 - background[i] as i32).abs() <= 6)
+    let (w, h) = (image.width() as i32, image.height() as i32);
+    let ink = |x: i32, y: i32| {
+        if x < 0 || y < 0 || x >= w || y >= h {
+            return false;
+        }
+        let a = image.get_pixel(x as u32, y as u32);
+        a[3] >= 8 && (0..4).any(|i| (a[i] as i32 - background[i] as i32).abs() > 6)
     };
-    (cell.y..cell.bottom()).all(|y| (cell.x..cell.right()).all(|x| close(*image.get_pixel(x as u32, y as u32))))
+    let (mut x0, mut y0, mut x1, mut y1) = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
+    for y in cell.y..cell.bottom() {
+        for x in cell.x..cell.right() {
+            if ink(x, y) {
+                (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+            }
+        }
+    }
+    if x1 < x0 {
+        return true;
+    }
+    // Thin: at most 15% of the cell across. Spilled: the neighbour has ink
+    // right across that edge, next to the strip.
+    let thin = |extent: i32, size: i32| extent * 100 <= size * 15;
+    let spills_x = |x: i32| (y0..=y1).any(|y| ink(x, y));
+    let spills_y = |y: i32| (x0..=x1).any(|x| ink(x, y));
+    let (across_x, across_y) = (x1 - x0 + 1, y1 - y0 + 1);
+    (x0 == cell.x && thin(across_x, cell.w) && spills_x(cell.x - 1))
+        || (x1 == cell.right() - 1 && thin(across_x, cell.w) && spills_x(cell.right()))
+        || (y0 == cell.y && thin(across_y, cell.h) && spills_y(cell.y - 1))
+        || (y1 == cell.bottom() - 1 && thin(across_y, cell.h) && spills_y(cell.bottom()))
 }
 
 /// A sprite sheet cut into `cell`-sized frames: each row is a clip, and blank
@@ -172,6 +199,21 @@ mod tests {
         // Across two frames: the one under its centre.
         assert_eq!(a.frame_of(Rect::new(8, 2, 6, 3)), Some(FrameRef { clip: 0, frame: 1 }));
         assert_eq!(a.frame_of(Rect::new(35, 15, 2, 2)), None);
+    }
+
+    #[test]
+    fn a_wing_spilling_into_the_next_cell_is_not_a_frame() {
+        // Two 40x40 cells; the first sprite's wing crosses 3 px into the second.
+        let mut sheet = RgbaImage::from_pixel(80, 40, Rgba([0, 0, 0, 255]));
+        for x in 10..43 {
+            sheet.put_pixel(x, 20, Rgba([200, 200, 200, 255]));
+        }
+        assert_eq!(from_grid(&sheet, (40, 40), 8, &[]).unwrap().clips[0].frames.len(), 1);
+        // A thin sprite of its own at the edge, with nothing across it, stays.
+        let mut lone = RgbaImage::from_pixel(80, 40, Rgba([0, 0, 0, 255]));
+        lone.put_pixel(40, 5, Rgba([200, 200, 200, 255]));
+        lone.put_pixel(5, 5, Rgba([200, 200, 200, 255]));
+        assert_eq!(from_grid(&lone, (40, 40), 8, &[]).unwrap().clips[0].frames.len(), 2);
     }
 
     #[test]
