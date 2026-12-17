@@ -11,7 +11,10 @@ const MOVE: Rgba<u8> = Rgba([124, 58, 237, 255]);
 const SOURCE: Rgba<u8> = Rgba([167, 139, 250, 255]);
 const WHITE: Rgba<u8> = Rgba([255, 255, 255, 255]);
 /// Behind transparent holes left by moved blocks.
-const HOLE: Rgba<u8> = Rgba([236, 236, 236, 255]);
+/// Space a moved block left empty: a light checkerboard, as the review app shows it.
+const HOLE: [Rgba<u8>; 2] = [Rgba([242, 242, 242, 255]), Rgba([218, 218, 218, 255])];
+/// Checkerboard cell size in image pixels (the app's CSS uses the same).
+const HOLE_CELL: u32 = 8;
 
 /// 5×7 digits, one row per byte (low 5 bits, most significant bit left).
 const DIGITS: [[u8; 7]; 10] = [
@@ -50,7 +53,7 @@ fn point(v: &Value) -> Option<(i64, i64)> {
 
 /// The page as an opaque picture: holes become light grey.
 pub(crate) fn flatten(base: &RgbaImage) -> RgbaImage {
-    let mut out = RgbaImage::from_pixel(base.width(), base.height(), HOLE);
+    let mut out = RgbaImage::from_fn(base.width(), base.height(), |x, y| HOLE[((x / HOLE_CELL + y / HOLE_CELL) % 2) as usize]);
     image::imageops::overlay(&mut out, base, 0, 0);
     out
 }
