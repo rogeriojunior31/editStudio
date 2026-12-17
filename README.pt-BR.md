@@ -213,6 +213,7 @@ no celular e no desktop para eu marcar.
 Vai construir outra interface de revisão? Siga [docs/UI-PROTOCOL.md](docs/UI-PROTOCOL.md).
 
 ```sh
+cargo fmt --all             # formatação (a CI confere, rustfmt.toml)
 cargo test --workspace      # motor, CLI (os testes web rodam quando há um navegador) e backend do app
 cd app && npm run dev:app
 scripts\package.ps1         # o instalador e o zip portátil, em dist\

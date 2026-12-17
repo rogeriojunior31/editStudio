@@ -213,6 +213,7 @@ on mobile and desktop so I can mark it up.
 Building another review UI? Follow [docs/UI-PROTOCOL.md](docs/UI-PROTOCOL.md).
 
 ```sh
+cargo fmt --all             # formatting (CI checks it, rustfmt.toml)
 cargo test --workspace      # engine, CLI (web tests run when a browser is installed) and app backend
 cd app && npm run dev:app
 scripts\package.ps1         # the installer and the portable zip, in dist\
