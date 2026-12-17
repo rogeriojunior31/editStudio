@@ -747,10 +747,13 @@ user_pref("browser.tabs.warnOnClose", false);
 
 impl Driver {
     fn open(path: &Path, viewport: (u32, u32), theme: Theme) -> Result<Self, Failure> {
-        match kind_of(path) {
+        let start = || match kind_of(path) {
             Kind::Chromium => Self::open_chromium(path, viewport),
             Kind::Firefox => Self::open_firefox(path, viewport, theme),
-        }
+        };
+        // Now and then a browser hangs while it starts (a busy machine, a first run on
+        // a fresh profile); the failed one is closed and its profile removed, so try once more.
+        start().or_else(|_| start())
     }
 
     fn open_chromium(path: &Path, viewport: (u32, u32)) -> Result<Self, Failure> {
