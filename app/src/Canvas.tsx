@@ -347,7 +347,7 @@ export function Canvas(props: Props) {
 
         {picking && hovered && (
           <div className={`region-tag${tool === "move" ? " move" : ""}`} style={{ left: sx(hovered.rect.x), top: sy(hovered.rect.y) }}>
-            {hovered.label}
+            {t(tool === "move" ? "tool.move" : "kind.region")}
             {levels.length > 1 && (
               <span className="num">
                 {Math.min(level, levels.length - 1) + 1}/{levels.length}

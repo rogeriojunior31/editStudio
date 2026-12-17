@@ -70,10 +70,8 @@ export function NotesPanel(props: Props) {
 
   useEffect(() => setEditing(selectedId), [selectedId]);
 
-  const kindLabel = (n: Note) => {
-    if (n.kind === "move") return n.label ? `${t("kind.move")} · ${n.label}` : t("kind.move");
-    return n.label ?? t(`kind.${n.kind}`);
-  };
+  // Detector labels ("Color region", "Manual region") are for agents; people see the kind.
+  const kindLabel = (n: Note) => t(`kind.${n.kind}`);
 
   return (
     <aside className="panel notes" onClick={() => props.onSelect(null)}>

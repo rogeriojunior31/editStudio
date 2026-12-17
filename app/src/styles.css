@@ -543,6 +543,8 @@ kbd {
 }
 .stage img {
   display: block;
+  /* Where a block moved away the page is transparent: show it as empty, like any editor. */
+  background: repeating-conic-gradient(#2a2b30 0 25%, #1f2024 0 50%) 0 0 / 16px 16px;
   image-rendering: auto;
   box-shadow: 0 0 0 1px var(--line), 0 12px 40px rgba(0, 0, 0, 0.5);
   pointer-events: none;

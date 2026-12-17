@@ -43,6 +43,7 @@ const en = {
   "session.none": "No agent waiting",
   "action.finish": "Finish & send to AI",
   "action.cancel": "Cancel review",
+  "action.sending": "Sending…",
   "action.cancelConfirm": "Cancel this review? The agent will get no feedback from this round.",
   "action.undo": "Undo",
   "action.redo": "Redo",

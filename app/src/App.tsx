@@ -70,6 +70,7 @@ export function App() {
   const [openError, setOpenError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [sent, setSent] = useState(false);
+  const [sending, setSending] = useState(false);
   const [pointer, setPointer] = useState<XY | null>(null);
   const [zoom, setZoom] = useState(100);
   const [fitSignal, setFitSignal] = useState(0);
@@ -139,6 +140,8 @@ export function App() {
   const moveBlock = (from: Rect, to: Rect) => run(api.moveBlock(page!.id, from, to));
 
   async function finish() {
+    if (sending) return;
+    setSending(true);
     try {
       const r = await api.finish();
       show(r.project);
@@ -150,6 +153,7 @@ export function App() {
       if (err.code === "not_exportable" && err.issues) setIssues(err.issues);
       else flash(err.code === "no_open_session" ? t("finish.noSession") : err.message);
     }
+    setSending(false);
   }
 
   async function cancel() {
@@ -235,8 +239,8 @@ export function App() {
           <button className="btn btn-ghost" disabled={!canFinish} onClick={cancel}>
             {t("action.cancel")}
           </button>
-          <button className="btn btn-primary" disabled={!canFinish} onClick={finish} title="Ctrl+Enter">
-            <Send size={14} /> {t("action.finish")}
+          <button className="btn btn-primary" disabled={!canFinish || sending} onClick={finish} title="Ctrl+Enter">
+            <Send size={14} /> {sending ? t("action.sending") : t("action.finish")}
           </button>
         </div>
       </header>
@@ -296,7 +300,7 @@ export function App() {
           <div className="sent-card">
             <CheckCircle2 size={32} color="var(--ok)" />
             <h2>{t("finish.sent")}</h2>
-            <button className="btn btn-primary" onClick={() => getCurrentWindow().close()}>
+            <button className="btn btn-primary" onClick={() => getCurrentWindow().close().catch(() => setSent(false))}>
               {t("finish.close")}
             </button>
           </div>
