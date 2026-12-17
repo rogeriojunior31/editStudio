@@ -1,5 +1,5 @@
 //! Screenshots for agents: `windows` lists what can be captured, `capture`
-//! writes a PNG of a monitor or a window, optionally cropped.
+//! writes a PNG of a monitor, a window or a web page, optionally cropped.
 
 use crate::out::{absolute, must_not_exist, Failure, Outcome};
 use editstudio_core::Rect;
@@ -57,6 +57,8 @@ pub enum Subject {
     Monitor(Option<usize>),
     /// Window id, or a case-insensitive part of its title or app name.
     Window(String),
+    /// A web page, loaded in a headless browser.
+    Url(crate::web::Page),
 }
 
 fn find_window(query: &str) -> Result<Window, Failure> {
@@ -95,6 +97,7 @@ pub fn capture(subject: Subject, crop: Option<Rect>, output: &Path, overwrite: b
     if output.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref() != Some("png") {
         return Err(Failure::invalid("--output must be a .png file"));
     }
+    let mut context = None;
     let (image, ratio, source) = match subject {
         Subject::Monitor(index) => {
             let monitors = Monitor::all().map_err(unavailable)?;
@@ -119,6 +122,22 @@ pub fn capture(subject: Subject, crop: Option<Rect>, output: &Path, overwrite: b
             let ratio = window.current_monitor().and_then(|m| m.scale_factor()).unwrap_or(1.0);
             (image, ratio, json!({ "window": window_json(&window) }))
         }
+        Subject::Url(page) => {
+            let shot = crate::web::take(&page)?;
+            context = Some(json!({ "url": shot.url, "title": shot.title }));
+            let mut source = json!({
+                "url": page.url,
+                "viewport": { "w": page.viewport.0, "h": page.viewport.1 },
+                "fullPage": page.full,
+            });
+            if shot.truncated {
+                source["truncated"] = json!("the page is taller than one capture holds: the bottom was cut");
+            }
+            if shot.slow {
+                source["stillLoading"] = json!("the page was still loading after 30 s; taken as it was");
+            }
+            (shot.image, page.scale as f32, source)
+        }
     };
     let image = match crop {
         None => image,
@@ -141,5 +160,7 @@ pub fn capture(subject: Subject, crop: Option<Rect>, output: &Path, overwrite: b
         // Pass to `new`/`add --pixel-ratio` so coordinates map back to logical pixels.
         "pixelRatio": ((ratio as f64) * 100.0).round() / 100.0,
         "source": source,
+        // Pass to `add --context` so the feedback says which page this was.
+        "context": context,
     }))
 }

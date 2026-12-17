@@ -5,3 +5,4 @@ pub mod capture;
 pub mod notes;
 pub mod out;
 pub mod rounds;
+pub mod web;

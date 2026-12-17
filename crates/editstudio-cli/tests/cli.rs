@@ -501,3 +501,32 @@ fn sprite_sheets_and_gifs_become_animated_pages() {
     assert_eq!(code, 0, "{out}");
     assert_eq!((&out["page"]["size"], &out["page"]["animation"][0]["name"]), (&serde_json::json!({ "w": 20, "h": 8 }), &serde_json::json!("walk")));
 }
+
+#[test]
+fn a_web_page_by_url_is_taken_whole() {
+    let dir = Dir::new("web");
+    let html = dir.path("tall.html");
+    std::fs::write(
+        &html,
+        "<!doctype html><title>Tall</title><body style='margin:0'>\
+         <div style='height:100vh;background:#5b5bd6'></div><div style='height:1500px'></div></body>",
+    )
+    .unwrap();
+    let url = format!("file:///{}", html.display().to_string().replace('\\', "/"));
+    let png = dir.path("tall.png");
+    let (code, out) = run(&[&"capture", &"--url", &url, &"--viewport", &"800x600", &"--wait", &"0", &"--output", &png]);
+    if out["error"]["code"] == "browser_not_found" {
+        eprintln!("no browser here: skipped");
+        return;
+    }
+    assert_eq!(code, 0, "{out}");
+    // The whole page, with its 100vh hero one screen tall.
+    assert_eq!(out["size"], serde_json::json!({ "w": 800, "h": 2100 }));
+    assert_eq!(out["context"]["title"], "Tall");
+    let image = image::open(&png).unwrap().to_rgba8();
+    assert_eq!(image.get_pixel(10, 590).0[..3], [0x5b, 0x5b, 0xd6]);
+    assert_ne!(image.get_pixel(10, 610).0[..3], [0x5b, 0x5b, 0xd6]);
+
+    let (code, out) = run(&[&"capture", &"--url", &"ftp://x", &"--output", &dir.path("x.png")]);
+    assert_eq!((code, out["error"]["code"].as_str()), (2, Some("invalid_arguments")));
+}

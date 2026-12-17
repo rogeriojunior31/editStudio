@@ -478,6 +478,8 @@ pub fn doctor(ui: Option<PathBuf>) -> Outcome {
         "smartSelect": { "modelDownloaded": smart, "note": if smart { "ready" } else { "the app downloads the model (~45 MB) the first time it opens" } },
         "skill": { "path": skill, "installed": skill.as_ref().is_some_and(|s| s.is_file()) },
         "capture": { "available": monitors.is_some(), "monitors": monitors },
+        // What `capture --url` loads pages in; null: pass --browser.
+        "browser": crate::web::installed_browser(),
         "problems": problems,
     }))
 }

@@ -72,6 +72,35 @@ fn parse_cell(text: &str) -> Result<(u32, u32), String> {
     Ok((w, h))
 }
 
+/// The page `capture --url` takes, checked.
+fn web_page(
+    url: String,
+    viewport: (u32, u32),
+    full: bool,
+    scale: f64,
+    wait: u64,
+    browser: Option<PathBuf>,
+) -> Result<capture::Subject, Failure> {
+    let scheme = url.split_once(':').map(|(s, _)| s.to_ascii_lowercase()).unwrap_or_default();
+    if !["http", "https", "file"].contains(&scheme.as_str()) {
+        return Err(Failure::invalid(format!("--url must start with http://, https:// or file:// (got {url:?})")));
+    }
+    if !(1.0..=4.0).contains(&scale) {
+        return Err(Failure::invalid("--scale must be between 1 and 4"));
+    }
+    if !(200..=4000).contains(&viewport.0) || !(200..=4000).contains(&viewport.1) {
+        return Err(Failure::invalid("--viewport must be between 200x200 and 4000x4000"));
+    }
+    Ok(capture::Subject::Url(editstudio_cli::web::Page {
+        url,
+        viewport,
+        full,
+        scale,
+        wait: std::time::Duration::from_millis(wait.min(60_000)),
+        browser,
+    }))
+}
+
 #[derive(Subcommand)]
 enum Command {
     /// Create a review project from screenshots.
@@ -189,8 +218,8 @@ enum Command {
     Submit { project: PathBuf },
     /// For review UIs: cancel the open session.
     Cancel { project: PathBuf },
-    /// Screenshot a monitor or a window to a PNG.
-    #[command(group(ArgGroup::new("subject").args(["window", "monitor"])))]
+    /// Screenshot a monitor, a window or a web page to a PNG.
+    #[command(group(ArgGroup::new("subject").args(["window", "monitor", "url"])))]
     Capture {
         /// A window: its id, or part of its title or app name (see `windows`).
         #[arg(long)]
@@ -198,6 +227,24 @@ enum Command {
         /// A monitor by index (see `windows`). Default: the primary monitor.
         #[arg(long)]
         monitor: Option<usize>,
+        /// A web page (http, https or file URL), loaded in a headless Edge or Chrome and taken whole.
+        #[arg(long)]
+        url: Option<String>,
+        /// Browser window for --url, in CSS pixels.
+        #[arg(long, value_name = "WxH", value_parser = parse_cell, default_value = "1280x800", requires = "url")]
+        viewport: (u32, u32),
+        /// Only the first screen of the page, not the whole page.
+        #[arg(long, requires = "url")]
+        viewport_only: bool,
+        /// Device pixels per CSS pixel for --url (1 to 4); 2 is sharp like a HiDPI screen.
+        #[arg(long, default_value_t = 1.0, requires = "url")]
+        scale: f64,
+        /// Extra milliseconds to wait after the page loads (fonts, animations).
+        #[arg(long, value_name = "MS", default_value_t = 500, requires = "url")]
+        wait: u64,
+        /// Edge or Chrome to use for --url. Default: the installed one.
+        #[arg(long, env = "EDITSTUDIO_BROWSER", requires = "url")]
+        browser: Option<PathBuf>,
         /// Keep only this part of the capture: X,Y,W,H.
         #[arg(long, value_name = "X,Y,W,H", value_parser = parse_rect)]
         crop: Option<Rect>,
@@ -424,12 +471,13 @@ fn run(command: Command) -> (String, Outcome) {
         C::Export { project, output } => ("export", rounds::export(&project, &output)),
         C::Submit { project } => ("submit", rounds::submit(&project)),
         C::Cancel { project } => ("cancel", rounds::cancel(&project)),
-        C::Capture { window, monitor, crop, output, overwrite } => {
-            let subject = match window {
-                Some(w) => capture::Subject::Window(w),
-                None => capture::Subject::Monitor(monitor),
+        C::Capture { window, monitor, url, viewport, viewport_only, scale, wait, browser, crop, output, overwrite } => {
+            let subject = match (window, url) {
+                (Some(w), _) => Ok(capture::Subject::Window(w)),
+                (None, Some(url)) => web_page(url, viewport, !viewport_only, scale, wait, browser),
+                (None, None) => Ok(capture::Subject::Monitor(monitor)),
             };
-            ("capture", capture::capture(subject, crop, &output, overwrite))
+            ("capture", subject.and_then(|subject| capture::capture(subject, crop, &output, overwrite)))
         }
         C::Windows => ("windows", capture::windows()),
         C::Doctor { ui } => ("doctor", rounds::doctor(ui.ui)),
