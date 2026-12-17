@@ -166,6 +166,9 @@ enum Command {
         /// Image pixels per logical (CSS) pixel of the screenshots, e.g. 2 on HiDPI.
         #[arg(long)]
         pixel_ratio: Option<f64>,
+        /// The pages are options for the person to pick one of: name the decision, e.g. "Header layout".
+        #[arg(long, value_name = "NAME")]
+        choice: Option<String>,
         #[command(flatten)]
         sheet: SheetArgs,
         #[command(flatten)]
@@ -193,6 +196,9 @@ enum Command {
         /// Image pixels per logical (CSS) pixel, e.g. 2 on HiDPI (--replace keeps the old one by default).
         #[arg(long)]
         pixel_ratio: Option<f64>,
+        /// The page is an option of this choice: pages with the same NAME are alternatives the person picks one of.
+        #[arg(long, value_name = "NAME")]
+        choice: Option<String>,
         #[command(flatten)]
         sheet: SheetArgs,
         #[command(flatten)]
@@ -231,6 +237,15 @@ enum Command {
     },
     /// Remove a page.
     Remove { project: PathBuf, id: String },
+    /// Pick a page as the option of its choice, as the review UI does (for scripts and tests).
+    Choose {
+        project: PathBuf,
+        /// The option's page id.
+        page: String,
+        /// Unpick it instead.
+        #[arg(long)]
+        unpick: bool,
+    },
     /// Pages, note counts and the review session.
     Status { project: PathBuf },
     /// Regions editStudio offers for selection in an image.
@@ -610,6 +625,7 @@ fn recapture(project: &Path, ids: &[String], browser: Option<PathBuf>, wait: u64
                 context: None,
                 after: None,
                 pixel_ratio: None,
+                choice: None,
                 last_review: last_review.clone(),
             };
             recaptured.push(rounds::add(project, r, &url, page, args)?);
@@ -621,13 +637,13 @@ fn recapture(project: &Path, ids: &[String], browser: Option<PathBuf>, wait: u64
 fn run(command: Command) -> (String, Outcome) {
     use Command as C;
     let (name, result) = match command {
-        C::New { project, title, pages, pixel_ratio, sheet, web } => {
-            let result = web.settings().and_then(|web| rounds::new(&project, title, &pages, pixel_ratio, &sheet.sheet(), &web));
+        C::New { project, title, pages, pixel_ratio, choice, sheet, web } => {
+            let result = web.settings().and_then(|web| rounds::new(&project, title, &pages, pixel_ratio, choice, &sheet.sheet(), &web));
             ("new", result)
         }
-        C::Add { project, image, id, title, replace, after, context, pixel_ratio, sheet, web } => {
+        C::Add { project, image, id, title, replace, after, context, pixel_ratio, choice, sheet, web } => {
             let last_review = last_review(&project);
-            let args = rounds::AddArgs { id, title, replace, context, after, pixel_ratio, last_review };
+            let args = rounds::AddArgs { id, title, replace, context, after, pixel_ratio, choice, last_review };
             ("add", web.settings().and_then(|web| add_pages(&project, &image, &sheet.sheet(), &web, args)))
         }
         C::Login { url, forget, browser, timeout } => {
@@ -643,6 +659,7 @@ fn run(command: Command) -> (String, Outcome) {
         }
         C::Recapture { project, pages, browser, wait } => ("recapture", recapture(&project, &pages, browser, wait)),
         C::Remove { project, id } => ("remove", change(&project, |r| rounds::remove(r, &id))),
+        C::Choose { project, page, unpick } => ("choose", change(&project, |r| rounds::set_chosen(r, &page, !unpick))),
         C::Status { project } => ("status", rounds::status(&project)),
         C::Detect { image } => ("detect", rounds::detect(&image)),
         C::Note(note) => return run_note(note),

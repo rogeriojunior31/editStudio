@@ -26,28 +26,49 @@ use tauri::{Manager, State};
 const UNDO_DEPTH: usize = 100;
 
 /// What undo restores: every note and layout edit and which pages are in the
-/// review, never images.
+/// review and which options are picked, never images.
 #[derive(Clone)]
 struct Snapshot {
     review_notes: Vec<String>,
-    pages: Vec<(String, Vec<Note>, Option<LayoutState>, bool)>,
+    pages: Vec<PageSnapshot>,
+}
+
+/// What the person changes on a page: undo puts it back.
+#[derive(Clone)]
+struct PageSnapshot {
+    id: String,
+    notes: Vec<Note>,
+    layout: Option<LayoutState>,
+    removed: bool,
+    chosen: bool,
 }
 
 impl Snapshot {
     fn of(review: &Review) -> Self {
         Snapshot {
             review_notes: review.notes.clone(),
-            pages: review.pages.iter().map(|p| (p.id.clone(), p.notes.clone(), p.layout.clone(), p.removed)).collect(),
+            pages: review
+                .pages
+                .iter()
+                .map(|p| PageSnapshot {
+                    id: p.id.clone(),
+                    notes: p.notes.clone(),
+                    layout: p.layout.clone(),
+                    removed: p.removed,
+                    chosen: p.chosen,
+                })
+                .collect(),
         }
     }
 
     fn restore(&self, review: &mut Review) {
         review.notes = self.review_notes.clone();
-        for (id, notes, layout, removed) in &self.pages {
-            if let Some(page) = review.page_mut(id) {
-                page.notes = notes.clone();
-                page.layout = layout.clone();
-                page.removed = *removed;
+        for saved in &self.pages {
+            if let Some(page) = review.page_mut(&saved.id) {
+                page.notes = saved.notes.clone();
+                page.layout = saved.layout.clone();
+                page.removed = saved.removed;
+                page.chosen = saved.chosen;
             }
         }
     }
@@ -309,6 +330,11 @@ fn set_page_removed(state: State<AppState>, page: String, removed: bool) -> Repl
 }
 
 #[tauri::command]
+fn choose_option(state: State<AppState>, page: String, chosen: bool) -> Reply {
+    edit(&state, |r| editstudio_cli::rounds::set_chosen(r, &page, chosen))
+}
+
+#[tauri::command]
 fn move_block(state: State<AppState>, page: String, from: Box4, to: Box4, comment: Option<String>) -> Reply {
     edit(&state, |r| {
         notes::move_block(r, Some(&page), Source::Rect(from.rect()), Destination::Rect(to.rect()), comment.as_deref().unwrap_or(""))
@@ -518,6 +544,7 @@ pub fn run() {
             edit_note,
             remove_note,
             set_page_removed,
+            choose_option,
             move_block,
             snap_rect,
             prepare_page,

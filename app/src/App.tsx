@@ -8,6 +8,7 @@ import { CommandPalette, type Command } from "./CommandPalette";
 import { WindowControls } from "./WindowControls";
 import { NotesPanel } from "./NotesPanel";
 import { PagesPanel } from "./PagesPanel";
+import { ChoiceBar, OptionsCompare, optionsOf } from "./Choices";
 import { t, type Key } from "./i18n";
 
 const POLL_MS = 1500;
@@ -117,6 +118,8 @@ export function App() {
   const [fitSignal, setFitSignal] = useState(0);
   const [smart, setSmart] = useState<Smart>({ state: "starting" });
   const [palette, setPalette] = useState(false);
+  /** A page whose choice's options are shown side by side. */
+  const [comparing, setComparing] = useState<string | null>(null);
   const toastTimer = useRef<number>(undefined);
 
   const flash = useCallback((text: string) => {
@@ -246,6 +249,11 @@ export function App() {
     await run(api.cancel());
   }
 
+  async function choose(id: string, chosen: boolean) {
+    const p = project?.pages.find((x) => x.id === id);
+    if (!(await run(api.chooseOption(id, chosen))) && chosen && p) flash(t("choice.chosenToast", { page: p.title, choice: p.choice ?? "" }));
+  }
+
   async function pickFolder() {
     const dir = await openDialog({ directory: true, title: t("app.open") });
     if (typeof dir === "string") openPath(dir);
@@ -294,6 +302,9 @@ export function App() {
   if (!project || !page) return <Welcome onOpen={pickFolder} error={openError} loading={loading} />;
 
   const session = sessionState(project);
+  const options = optionsOf(project.pages, page);
+  const compared = comparing ? project.pages.find((p) => p.id === comparing && !p.removed) : undefined;
+  const comparedOptions = compared ? optionsOf(project.pages, compared) : [];
   const canFinish = project.session?.status === "open";
 
   const commands: Command[] = [
@@ -305,6 +316,12 @@ export function App() {
           hint: "C",
           run: () => setCompare(c),
         }))
+      : []),
+    ...(options.length > 1
+      ? [
+          { id: "choice-compare", label: `${t("choice.compare")}: ${page.choice}`, run: () => setComparing(page.id) },
+          { id: "choice-choose", label: `${t("choice.choose")}: ${page.title}`, run: () => choose(page.id, true) },
+        ]
       : []),
     ...(canFinish
       ? [
@@ -380,7 +397,19 @@ export function App() {
           if (!(await run(api.setPageRemoved(id, true)))) flash(t("pages.removedToast", { page: title }));
         }}
         onRestore={(id) => run(api.setPageRemoved(id, false))}
+        onCompare={setComparing}
       />
+
+      {page.choice && (
+        <ChoiceBar
+          page={page}
+          options={options}
+          raised={!!page.previous}
+          onPick={(id) => { setPageId(id); setSelected(null); }}
+          onChoose={choose}
+          onCompare={() => setComparing(page.id)}
+        />
+      )}
 
       <Canvas
         page={page}
@@ -438,6 +467,19 @@ export function App() {
       </footer>
 
       {toast && <div className="toast">{toast}</div>}
+
+      {comparedOptions.length > 0 && (
+        <OptionsCompare
+          options={comparedOptions}
+          onChoose={(id) => choose(id, true)}
+          onOpen={(id) => {
+            setPageId(id);
+            setSelected(null);
+            setComparing(null);
+          }}
+          onClose={() => setComparing(null)}
+        />
+      )}
 
       {palette && <CommandPalette commands={commands} onClose={() => setPalette(false)} />}
 

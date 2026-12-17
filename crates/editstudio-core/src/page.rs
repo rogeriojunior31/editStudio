@@ -48,6 +48,11 @@ pub struct Page {
     /// (they can put it back) but is not part of the feedback, and the agent
     /// leaves it out of later rounds.
     pub removed: bool,
+    /// The decision this page is an option of ("Header layout"): pages with
+    /// the same choice are alternatives the person picks one of.
+    pub choice: Option<String>,
+    /// The person picked this option of its choice.
+    pub chosen: bool,
 }
 
 impl Page {
@@ -65,6 +70,8 @@ impl Page {
             previous: None,
             animation: None,
             removed: false,
+            choice: None,
+            chosen: false,
         }
     }
 

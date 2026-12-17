@@ -35,6 +35,10 @@ export type Page = {
   hasFeedback: boolean;
   /** Taken out of the review by the person; the screenshot stays in the project. */
   removed: boolean;
+  /** The decision this page is an option of: the person picks one option of each. */
+  choice: string | null;
+  /** The person picked this option. */
+  chosen: boolean;
   look: string;
   /** Sprite sheet or GIF: where each frame is, clip by clip. */
   animation: { clips: Clip[] } | null;
@@ -94,6 +98,7 @@ export const api = {
   editNote: (page: string | null, id: string, comment: string) => invoke<Edit>("edit_note", { page, id, comment }),
   removeNote: (page: string | null, id: string) => invoke<Edit>("remove_note", { page, id }),
   setPageRemoved: (page: string, removed: boolean) => invoke<Edit>("set_page_removed", { page, removed }),
+  chooseOption: (page: string, chosen: boolean) => invoke<Edit>("choose_option", { page, chosen }),
   moveBlock: (page: string, from: Rect, to: Rect) => invoke<Edit>("move_block", { page, from, to, comment: null }),
   objectsAt: (page: string, x: number, y: number) => invoke<{ rects: Rect[]; best: number } | null>("objects_at", { page, x, y }),
   preparePage: (page: string) => invoke<void>("prepare_page", { page }),

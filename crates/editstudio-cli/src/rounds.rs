@@ -150,6 +150,10 @@ pub fn page_summary(project: &Path, page: &Page) -> Value {
         // The person took it out of the review: leave it out of later rounds.
         v["removed"] = json!(true);
     }
+    if let Some(choice) = &page.choice {
+        v["choice"] = json!(choice);
+        v["chosen"] = json!(page.chosen);
+    }
     if let Some(animation) = &page.animation {
         // The agent sees what it set up: each clip's name and frame count.
         v["animation"] = json!(animation.clips.iter().map(|c| json!({ "name": c.name, "frames": c.frames.len() })).collect::<Vec<_>>());
@@ -253,15 +257,28 @@ fn url_spec(spec: &str) -> Option<(Option<&str>, &str)> {
     }
 }
 
+/// The name of a choice between options: what the person decides, in a few words.
+pub fn checked_choice(choice: Option<String>) -> Result<Option<String>, Failure> {
+    match choice.map(|c| c.trim().to_owned()) {
+        Some(c) if c.is_empty() || c.chars().count() > 80 => {
+            Err(Failure::invalid("--choice is the decision in 1-80 characters, e.g. \"Header layout\""))
+        }
+        c => Ok(c),
+    }
+}
+
+/// `choice`: every page is an option of it, for the person to pick one.
 pub fn new(
     project: &Path,
     title: String,
     specs: &[String],
     pixel_ratio: Option<f64>,
+    choice: Option<String>,
     sheet: &Sheet,
     web: &crate::web::Settings,
 ) -> Outcome {
     let pixel_ratio = checked_ratio(pixel_ratio)?;
+    let choice = checked_choice(choice)?;
     if project.join(PROJECT_FILE).exists() || project.read_dir().is_ok_and(|mut d| d.next().is_some()) {
         return Err(Failure::new("output_exists", 5, format!("{} already exists and is not empty", project.display())));
     }
@@ -315,6 +332,7 @@ pub fn new(
         let mut page = new_page(loaded.image, id, title, loaded.animation);
         page.pixel_ratio = pixel_ratio.or(loaded.pixel_ratio).unwrap_or(1.0);
         page.context = loaded.context;
+        page.choice = choice.clone();
         if let Some(capture) = loaded.capture {
             captures.push(json!({ "page": page.id, "capture": capture }));
         }
@@ -337,6 +355,8 @@ pub struct AddArgs {
     pub context: Option<String>,
     pub after: Option<String>,
     pub pixel_ratio: Option<f64>,
+    /// The page is an option of this choice (a replaced page keeps its own by default).
+    pub choice: Option<String>,
     /// When the person last finished a review of this project, if ever.
     pub last_review: Option<String>,
 }
@@ -365,6 +385,7 @@ pub fn checked_ratio(ratio: Option<f64>) -> Result<Option<f64>, Failure> {
 /// takes seconds, too long to hold the project.
 pub fn add(project: &Path, review: &mut Review, target: &str, loaded: Loaded, args: AddArgs) -> Outcome {
     let pixel_ratio = checked_ratio(args.pixel_ratio)?;
+    let choice = checked_choice(args.choice)?;
     let context = args
         .context
         .map(|c| serde_json::from_str::<Value>(&c))
@@ -393,6 +414,8 @@ pub fn add(project: &Path, review: &mut Review, target: &str, loaded: Loaded, ar
             page.context = context.or_else(|| old.context.clone());
             page.pixel_ratio = pixel_ratio.unwrap_or(old.pixel_ratio);
             page.previous = previous_of(old, args.last_review.as_deref());
+            // Still an option, but a new one: the person picks again.
+            page.choice = choice.or_else(|| old.choice.clone());
             review.pages[i] = page;
             i
         }
@@ -404,6 +427,7 @@ pub fn add(project: &Path, review: &mut Review, target: &str, loaded: Loaded, ar
             let mut page = new_page(image, id.clone(), title, animation);
             page.context = context;
             page.pixel_ratio = pixel_ratio.unwrap_or(1.0);
+            page.choice = choice;
             let at = match &args.after {
                 Some(after) => page_index(review, Some(after))? + 1,
                 None => review.pages.len(),
@@ -453,7 +477,28 @@ pub fn set_removed(review: &mut Review, id: &str, removed: bool) -> Outcome {
         return Err(Failure::invalid("a review keeps at least one page: cancel the review instead"));
     }
     review.pages[index].removed = removed;
+    if removed {
+        review.pages[index].chosen = false;
+    }
     Ok(json!({ "page": id, "removed": removed }))
+}
+
+/// Picks the page as the option of its choice (the others of it are unpicked),
+/// or unpicks it: what the review window does.
+pub fn set_chosen(review: &mut Review, id: &str, chosen: bool) -> Outcome {
+    let index = page_index(review, Some(id))?;
+    let Some(choice) = review.pages[index].choice.clone() else {
+        return Err(Failure::invalid(format!("page {id:?} is not an option of a choice")));
+    };
+    if review.pages[index].removed {
+        return Err(Failure::invalid(format!("page {id:?} is out of the review: restore it first")));
+    }
+    for (i, page) in review.pages.iter_mut().enumerate() {
+        if page.choice.as_deref() == Some(choice.as_str()) {
+            page.chosen = chosen && i == index;
+        }
+    }
+    Ok(json!({ "page": id, "choice": choice, "chosen": chosen }))
 }
 
 pub fn remove(review: &mut Review, id: &str) -> Outcome {
@@ -524,6 +569,10 @@ fn submitted(session: &Session) -> Outcome {
         "pages": per_page,
         "unchangedPages": json["unchangedPages"].as_array().map_or(0, Vec::len),
     });
+    if let Some(choices) = json["choices"].as_array() {
+        // What was picked, so the agent knows without opening the file.
+        out["choices"] = choices.iter().map(|c| json!({ "choice": c["choice"], "chosen": c["chosen"]["id"] })).collect();
+    }
     if let Some(removed) = json["removedPages"].as_array() {
         // The ids, so the agent leaves them out of the next round without opening the file.
         out["removedPages"] = removed.iter().map(|p| p["id"].clone()).collect();

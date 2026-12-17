@@ -23,6 +23,7 @@ Then go to step 6.
 
 | Read | When |
 | --- | --- |
+| [references/options.md](references/options.md) | The person asks for options, alternatives or variants to choose from: a prototype per option in a git worktree, one review to pick |
 | [references/capture.md](references/capture.md) | Choosing pages and states; devices, themes, menus and dialogs, sign-in, desktop windows, sprites |
 | [references/feedback.md](references/feedback.md) | Before reading your first `feedback.json`: item kinds, coordinates, moves |
 | [references/fixing.md](references/fixing.md) | Before changing code from feedback: local or shared, moves into layout, which pages to refresh |
@@ -42,8 +43,10 @@ Then go to step 6.
    about. A review of the app or the project: every reachable route (router,
    navigation, entry points) plus the states that matter. Give each page a
    stable id from its route or screen: `home`, `settings`, `checkout-step-2`
-   (`[A-Za-z0-9._-]`). See references/capture.md. Done when you have a list of
-   page ids, each with the URL or window to take and the state to show.
+   (`[A-Za-z0-9._-]`). See references/capture.md. Asked for options to choose
+   between? Build them as prototypes first: references/options.md. Done when
+   you have a list of page ids, each with the URL or window to take and the
+   state to show.
 
 3. **Create the project** in `.editstudio/<review-name>/`, from the running app:
    its dev server (start it if needed), or `file:///` URLs for static pages. In
@@ -119,5 +122,6 @@ Then go to step 6.
      them only on a yes, once the editStudio window is closed; otherwise they
      stay for a later round.
 
-   Done when the person has approved, the commit (if any) is made, and they
-   have answered about the folders.
+   Done when the person has approved, the commit (if any) is made, no option
+   worktree is left (`git worktree list`), and they have answered about the
+   folders.

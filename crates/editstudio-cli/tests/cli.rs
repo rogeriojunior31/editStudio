@@ -646,3 +646,53 @@ fn a_page_the_person_removed_is_left_out_of_the_feedback_and_later_rounds() {
     assert_eq!((code, &out["restored"]), (0, &Value::Bool(true)), "{out}");
     assert!(run(&[&"status", &p]).1["pages"][1].get("removed").is_none());
 }
+
+#[test]
+fn options_of_a_choice_ask_the_person_to_pick_one_and_the_feedback_says_which() {
+    let dir = Dir::new("choice");
+    let p = setup(&dir);
+    for (id, shade) in [("header-a", 60), ("header-b", 160)] {
+        let shot = dir.path(&format!("{id}.png"));
+        screenshot(&shot, shade);
+        let (code, out) = run(&[&"add", &p, &shot, &"--id", &id, &"--choice", &" Header layout "]);
+        assert_eq!((code, &out["page"]["choice"]), (0, &Value::from("Header layout")), "{out}");
+    }
+    let (code, out) = run(&[&"add", &p, &dir.path("header-a.png"), &"--id", &"x", &"--choice", &" "]);
+    assert_eq!((code, out["error"]["code"].as_str()), (2, Some("invalid_arguments")), "{out}");
+
+    // Nothing picked and nothing said: the choice is still open.
+    let (code, out) = run(&[&"export", &p, &"--output", &dir.path("open")]);
+    assert_ne!(code, 0);
+    assert!(out.to_string().contains("no_option_chosen"), "{out}");
+
+    // Picking one unpicks the other; a page outside the choice cannot be picked.
+    assert_eq!(run(&[&"choose", &p, &"header-a"]).0, 0);
+    assert_eq!(run(&[&"choose", &p, &"header-b"]).0, 0);
+    assert_eq!(run(&[&"choose", &p, &"home"]).1["error"]["code"], "invalid_arguments");
+    let status = run(&[&"status", &p]).1;
+    assert_eq!((&status["pages"][2]["chosen"], &status["pages"][3]["chosen"]), (&Value::Bool(false), &Value::Bool(true)));
+
+    let (code, out) = run(&[&"export", &p, &"--output", &dir.path("fb")]);
+    assert_eq!(code, 0, "{out}");
+    let feedback: Value = serde_json::from_str(&std::fs::read_to_string(dir.path("fb").join("feedback.json")).unwrap()).unwrap();
+    assert_eq!(
+        feedback["choices"],
+        serde_json::json!([{
+            "choice": "Header layout",
+            "chosen": { "id": "header-b", "title": "header-b" },
+            "options": [{ "id": "header-a", "title": "header-a" }, { "id": "header-b", "title": "header-b" }],
+        }])
+    );
+    // Options are answered in choices, not listed as pages to leave as they are.
+    let unchanged: Vec<&str> = feedback["unchangedPages"].as_array().unwrap().iter().map(|p| p["id"].as_str().unwrap()).collect();
+    assert_eq!(unchanged, ["home", "Settings-Page"]);
+
+    // A note on an option answers the choice too ("none of these, because...").
+    assert_eq!(run(&[&"choose", &p, &"header-b", &"--unpick"]).0, 0);
+    assert_eq!(run(&[&"note", &"add", &p, &"--page", &"header-a", &"--at", &"5,5", &"--comment", &"Neither: keep the old one"]).0, 0);
+    let (code, out) = run(&[&"export", &p, &"--output", &dir.path("none")]);
+    assert_eq!(code, 0, "{out}");
+    let feedback: Value = serde_json::from_str(&std::fs::read_to_string(dir.path("none").join("feedback.json")).unwrap()).unwrap();
+    assert_eq!(feedback["choices"][0]["chosen"], Value::Null);
+    assert_eq!((&feedback["pages"][0]["choice"], &feedback["pages"][0]["chosen"]), (&Value::from("Header layout"), &Value::Bool(false)));
+}

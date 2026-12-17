@@ -15,6 +15,7 @@ pub(crate) const SKILL_FILES: &[(&str, &str)] = &[
     ("references/capture.md", include_str!("../skill/references/capture.md")),
     ("references/feedback.md", include_str!("../skill/references/feedback.md")),
     ("references/fixing.md", include_str!("../skill/references/fixing.md")),
+    ("references/options.md", include_str!("../skill/references/options.md")),
     ("references/troubleshooting.md", include_str!("../skill/references/troubleshooting.md")),
 ];
 

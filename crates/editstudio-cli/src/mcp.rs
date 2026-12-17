@@ -41,7 +41,12 @@ page's screenshot (divide by pixelRatio for CSS pixels): they locate the element
 intent; build it with the codebase's layout (reorder nodes, flex/grid, gap, padding, a size variant), \
 not absolute positions. A top-level note or the same request on several pages belongs in the shared \
 token or component. Next rounds refresh the pages your changes touched, shared components included; \
-removedPages are pages the person took out of the review: leave them out.";
+removedPages are pages the person took out of the review: leave them out.\n\
+Options: when the person asks for alternatives to choose from, build each as a prototype in its own \
+git worktree (.editstudio/worktrees/<id>, branch editstudio/<id>), leaving the working tree as it is, \
+and start one review with choice set: they compare them side by side and pick one. The feedback's \
+choices names the chosen option (null: none fits, read the notes). Apply only the chosen one's diff \
+to the working tree, then remove every option worktree and branch right away.";
 
 /// Runs the server until the client closes stdin.
 pub fn serve() -> std::io::Result<()> {
@@ -122,6 +127,7 @@ fn tools() -> Value {
                 "pages": pages,
                 "title": { "type": "string", "description": "Name of the review, shown to the person." },
                 "devices": { "type": "array", "items": { "type": "string" }, "description": "Take each URL on these screens, one page each: mobile, tablet, desktop or WxH (e.g. 1920x1080)." },
+                "choice": { "type": "string", "description": "The pages are options for the person to pick one of (prototypes of a design, each from its own worktree): name the decision, e.g. 'Header layout'. The feedback's choices says which was picked." },
                 "theme": { "type": "string", "enum": ["system", "light", "dark"], "description": "Color scheme web pages are asked for." },
                 "first_screen_only": { "type": "boolean", "description": "Take only the first screen of web pages instead of the whole page." },
                 "steps": { "type": "array", "items": { "type": "string" }, "description": "Do this on each web page before taking it, in order: click:SELECTOR, hover:SELECTOR, wait:MS or eval:JAVASCRIPT (open a menu, a dialog, a hover state)." },
@@ -278,6 +284,9 @@ fn start_review(args: &Value) -> ToolResult {
     let devices = strings(args, "devices");
     if !devices.is_empty() {
         command.extend(["--devices".into(), devices.join(",").into()]);
+    }
+    if let Some(choice) = string_arg(args, "choice") {
+        command.extend(["--choice".into(), choice.into()]);
     }
     if let Some(theme) = string_arg(args, "theme") {
         command.extend(["--theme".into(), theme.into()]);

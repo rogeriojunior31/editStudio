@@ -119,6 +119,10 @@ struct PageFile {
     animation: Option<crate::animation::Animation>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     removed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    choice: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    chosen: bool,
 }
 
 /// The replaced screenshot's record; its image is `pages/<id>.previous.png`.
@@ -319,6 +323,8 @@ pub(crate) fn save_locked(review: &Review, dir: &Path) -> Result<u64, ProjectErr
             }),
             animation: page.animation.clone(),
             removed: page.removed,
+            choice: page.choice.clone(),
+            chosen: page.chosen,
         });
     }
     let revision = review.revision + 1;
@@ -413,6 +419,8 @@ pub fn load_project(dir: &Path) -> Result<Review, ProjectError> {
             previous,
             animation: p.animation,
             removed: p.removed,
+            choice: p.choice,
+            chosen: p.chosen,
         });
     }
     check_review(&review)?;

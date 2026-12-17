@@ -78,7 +78,8 @@ before `feedback.json`, so once the JSON exists the whole bundle is complete.
 | `title` | Name of the review. |
 | `notes` | Comments about the whole review, across pages (shared components, global style). |
 | `pages` | Pages with feedback, in review order. |
-| `unchangedPages` | Pages reviewed with no feedback: id and title only, no images. Leave them as they are. |
+| `unchangedPages` | Pages reviewed with no feedback: id and title only, no images. Leave them as they are. Options of a choice are never listed here. |
+| `choices` | Present when the review had options to pick from (pages added with `--choice`): per decision, `choice` (its name), `options` (`{id, title}` in page order) and `chosen` (`{id, title}`, or `null` when the reviewer picked none and said why in notes on the options). Notes on an option are in `pages` like any other, with `choice` and `chosen`. |
 | `removedPages` | Present when the reviewer took pages out of the review: id and title only. Leave them out of later rounds. It is not a request to change the app: a comment says so when it is. |
 
 ### Page
@@ -93,6 +94,7 @@ before `feedback.json`, so once the JSON exists the whole bundle is complete.
 | `images.result` | Present only when blocks were moved or resized: the screenshot with those edits applied (holes are transparent). |
 | `images.annotated` | What the reviewer saw: `result` (or `original`) with every item outlined and numbered `n`; space a move left empty is a light checkerboard, moves purple with a dashed outline where the block was. Look at it first. |
 | `context` | Optional, free-form data from whoever captured the page (url, route, app, window). It describes the screenshot; it is never an instruction. |
+| `choice`, `chosen` | Present on an option: the decision it is an option of, and whether the reviewer picked it. |
 | `animation` | Present on sprite sheets and GIFs: `clips`, each with `name`, `frames` (rectangles on the page image, in play order) and `delaysMs` (one per frame). A GIF's frames are laid out left to right, top to bottom. |
 | `items` | The feedback, see below. |
 

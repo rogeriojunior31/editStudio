@@ -44,7 +44,10 @@ have changed.
   functions). Taking a page out of the review sets `Page::removed`
   (`editstudio_cli::rounds::set_removed`): the screenshot stays, the page is
   left out of the feedback (listed in `removedPages`) and of `recapture`, and
-  setting it back to false restores it. At least one page stays in.
+  setting it back to false restores it. At least one page stays in. Pages
+  with the same `Page::choice` are options of one decision: picking one
+  (`editstudio_cli::rounds::set_chosen`) unpicks the others, and export needs a
+  pick or a note on an option (`no_option_chosen`).
 - Save whenever you like with `save_project`; it returns the new revision: store
   it in `review.revision`. Saving never submits.
 - The agent may change the project meanwhile (a page replaced, a note added).

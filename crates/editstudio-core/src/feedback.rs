@@ -115,7 +115,40 @@ pub fn validate_review(review: &Review) -> Vec<ExportIssue> {
             add(pid, Some(id.as_str()), "unconfirmed_parent");
         }
     }
+    // A choice needs an answer: an option picked, or a note on one saying why none fits.
+    for choice in choices(review) {
+        if choice.chosen.is_none() && !choice.options.iter().any(|p| p.has_feedback()) {
+            add(Some(choice.options[0].id.as_str()), None, "no_option_chosen");
+        }
+    }
     issues
+}
+
+/// A decision the person makes between pages: the options still in the review.
+pub struct Choice<'a> {
+    pub name: &'a str,
+    pub options: Vec<&'a Page>,
+    pub chosen: Option<&'a Page>,
+}
+
+/// The review's choices, in page order (a choice is where its first option is).
+pub fn choices(review: &Review) -> Vec<Choice<'_>> {
+    let mut out: Vec<Choice> = Vec::new();
+    for page in review.pages.iter().filter(|p| !p.removed) {
+        let Some(name) = page.choice.as_deref() else { continue };
+        let at = match out.iter().position(|c| c.name == name) {
+            Some(at) => at,
+            None => {
+                out.push(Choice { name, options: Vec::new(), chosen: None });
+                out.len() - 1
+            }
+        };
+        out[at].options.push(page);
+        if page.chosen {
+            out[at].chosen = Some(page);
+        }
+    }
+    out
 }
 
 fn rect_json(r: RectF) -> Value {
@@ -385,6 +418,10 @@ pub fn export_review_with(review: &Review, read: Option<ReadText>) -> Result<Fee
             continue;
         }
         if !page.has_feedback() {
+            if page.choice.is_some() {
+                // An option is answered in `choices`, not left "as it is".
+                continue;
+            }
             unchanged.push(json!({ "id": page.id, "title": page.title }));
             continue;
         }
@@ -425,6 +462,10 @@ pub fn export_review_with(review: &Review, read: Option<ReadText>) -> Result<Fee
             entry.insert("pixelRatio".into(), json!(page.pixel_ratio));
         }
         entry.insert("images".into(), Value::Object(images));
+        if let Some(choice) = &page.choice {
+            entry.insert("choice".into(), json!(choice));
+            entry.insert("chosen".into(), json!(page.chosen));
+        }
         if let Some(context) = &page.context {
             entry.insert("context".into(), context.clone());
         }
@@ -445,6 +486,16 @@ pub fn export_review_with(review: &Review, read: Option<ReadText>) -> Result<Fee
         "pages": pages,
         "unchangedPages": unchanged,
     });
+    let choices: Vec<Value> = choices(review)
+        .iter()
+        .map(|c| {
+            let page = |p: &Page| json!({ "id": p.id, "title": p.title });
+            json!({ "choice": c.name, "chosen": c.chosen.map(page), "options": c.options.iter().map(|p| page(p)).collect::<Vec<_>>() })
+        })
+        .collect();
+    if !choices.is_empty() {
+        json["choices"] = json!(choices);
+    }
     if !removed.is_empty() {
         // Taken out of the review by the person: leave them out of later rounds.
         json["removedPages"] = json!(removed);
