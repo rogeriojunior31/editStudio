@@ -96,6 +96,7 @@ const en = {
   "palette.goTo": "Go to page: {page}",
   "status.saved": "Saved",
   "status.reloaded": "The agent updated this project; undo starts again from here.",
+  "status.newRound": "The agent started a new round: compare before and after, then Finish.",
   "status.zoom": "{z}%",
 } as const;
 

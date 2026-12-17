@@ -43,6 +43,7 @@ export type Page = {
 };
 
 export type Session = {
+  id: string;
   status: "open" | "submitted" | "cancelled" | "expired";
   waited: boolean;
   output: string;

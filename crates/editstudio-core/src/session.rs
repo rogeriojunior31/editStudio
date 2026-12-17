@@ -23,6 +23,11 @@ pub const SESSION_FILE: &str = "session.json";
 pub const WAITER_FILE: &str = "waiter.json";
 /// A waiter silent for longer than this is gone (killed, crashed, timed out).
 pub const WAITER_STALE_SECS: i64 = 15;
+/// Written every couple of seconds by a review window showing the project, and
+/// removed when it closes: a new round reuses that window instead of opening another.
+pub const VIEWER_FILE: &str = "viewer.json";
+/// A viewer silent for longer than this is gone (crashed or killed).
+pub const VIEWER_STALE_SECS: i64 = 8;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -142,6 +147,40 @@ pub fn heartbeat(project: &Path, session_id: &str) -> Result<(), SessionError> {
     Ok(())
 }
 
+/// The review window showing a project.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Viewer {
+    pub pid: u32,
+    pub heartbeat_at: String,
+}
+
+/// Called by the review window every couple of seconds while it shows `project`.
+pub fn viewer_beat(project: &Path) -> Result<(), SessionError> {
+    let viewer = Viewer { pid: std::process::id(), heartbeat_at: timestamp() };
+    write_atomic(&project.join(VIEWER_FILE), &serde_json::to_vec_pretty(&viewer).map_err(std::io::Error::other)?)?;
+    Ok(())
+}
+
+/// Called by the review window when it stops showing `project`.
+pub fn viewer_left(project: &Path) {
+    let file = project.join(VIEWER_FILE);
+    let ours =
+        std::fs::read(&file).ok().and_then(|b| serde_json::from_slice::<Viewer>(&b).ok()).is_some_and(|v| v.pid == std::process::id());
+    if ours {
+        let _ = std::fs::remove_file(file);
+    }
+}
+
+/// Whether a review window is showing `project` now.
+pub fn viewer_present(project: &Path) -> bool {
+    std::fs::read(project.join(VIEWER_FILE))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Viewer>(&b).ok())
+        .and_then(|v| chrono::DateTime::parse_from_rfc3339(&v.heartbeat_at).ok())
+        .is_some_and(|t| (chrono::Utc::now() - t.with_timezone(&chrono::Utc)).num_seconds() <= VIEWER_STALE_SECS)
+}
+
 /// Whether someone is still waiting on `session`. A session younger than the
 /// stale limit counts as waited on (its waiter may not have beaten yet).
 pub fn waited_on(project: &Path, session: &Session) -> bool {
@@ -222,4 +261,28 @@ pub fn expire_session(project: &Path) -> Result<Session, SessionError> {
     let _lock = ProjectLock::acquire(project)?;
     let session = open_session(project)?;
     set_status(project, session, SessionStatus::Expired)
+}
+
+#[cfg(test)]
+mod viewer_tests {
+    use super::*;
+
+    #[test]
+    fn a_window_is_present_while_it_beats_and_gone_once_it_leaves() {
+        let dir = std::env::temp_dir().join(format!("editstudio-viewer-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(!viewer_present(&dir));
+        viewer_beat(&dir).unwrap();
+        assert!(viewer_present(&dir));
+        viewer_left(&dir);
+        assert!(!viewer_present(&dir));
+        // Silent for too long: gone, even if it never said so (crashed).
+        let old = Viewer { pid: 1, heartbeat_at: "2020-01-01T00:00:00.000Z".into() };
+        std::fs::write(dir.join(VIEWER_FILE), serde_json::to_vec(&old).unwrap()).unwrap();
+        assert!(!viewer_present(&dir));
+        // Another window's file is not ours to remove.
+        viewer_left(&dir);
+        assert!(dir.join(VIEWER_FILE).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

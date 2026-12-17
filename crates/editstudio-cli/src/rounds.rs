@@ -528,14 +528,20 @@ fn wait_for(project: &Path, session_id: &str, timeout: u64) -> Outcome {
     }
 }
 
-fn launch(ui: &Path, project: &Path) -> Result<(), Failure> {
+/// Opens the review window on `project`, unless one already shows it: that
+/// one follows the project and comes forward for the new round. True when
+/// a window was started.
+fn launch(ui: &Path, project: &Path) -> Result<bool, Failure> {
+    if editstudio_core::session::viewer_present(project) {
+        return Ok(false);
+    }
     std::process::Command::new(ui)
         .arg(project)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .spawn()
-        .map(drop)
+        .map(|_| true)
         .map_err(|e| Failure::new("ui_unavailable", 3, format!("cannot start {}: {e}", ui.display())))
 }
 
@@ -543,7 +549,7 @@ fn no_ui() -> Failure {
     Failure::new(
         "ui_unavailable",
         3,
-        "the editStudio app is not installed: run scripts/install.ps1 from the editStudio repo, pass --ui <exe>, or use --no-launch",
+        "the editStudio app is not installed beside this command (see the README's Install section): pass --ui <exe>, or use --no-launch",
     )
 }
 
@@ -588,8 +594,8 @@ pub fn open(project: &Path, ui: Option<PathBuf>) -> Outcome {
     load_project(project)?;
     let ui = resolve_ui(ui).ok_or_else(no_ui)?.0;
     let project = absolute(project)?;
-    launch(&ui, &project)?;
-    Ok(json!({ "project": project, "ui": ui }))
+    let started = launch(&ui, &project)?;
+    Ok(json!({ "project": project, "ui": ui, "alreadyOpen": !started }))
 }
 
 /// Runs `f` with the system's OCR as a text reader for feedback, when there is one.

@@ -164,6 +164,22 @@ export function App() {
     return () => window.clearInterval(id);
   }, [project !== null, flash]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // A new round opened on this project (the agent reuses this window): leave
+  // the "sent" screen and come forward so the person sees it.
+  const roundId = project?.session?.status === "open" ? project.session.id : null;
+  const lastRound = useRef<string | undefined>(undefined); // undefined: no project seen yet
+  const loaded = project !== null;
+  useEffect(() => {
+    if (!loaded) return;
+    const before = lastRound.current;
+    lastRound.current = roundId ?? "";
+    if (before === undefined || !roundId || before === roundId) return;
+    setSent(false);
+    const win = getCurrentWindow();
+    win.unminimize().then(() => win.setFocus()).catch(() => undefined);
+    flash(t("status.newRound"));
+  }, [roundId, loaded, flash]);
+
   const page = project?.pages.find((p) => p.id === pageId) ?? null;
 
   // Prepare pages for smart select once the model is ready (and after moves): the one

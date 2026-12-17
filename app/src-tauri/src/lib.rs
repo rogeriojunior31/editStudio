@@ -8,7 +8,9 @@ use editstudio_cli::notes::{self, Destination, Ownership, Source, Spot};
 use editstudio_cli::out::{Failure, Outcome};
 use editstudio_core::layout::LayoutState;
 use editstudio_core::project::{load_project, save_project, ProjectError, PROJECT_FILE};
-use editstudio_core::session::{cancel_session, read_session, submit_review_with, waited_on, SessionError, SessionStatus};
+use editstudio_core::session::{
+    cancel_session, read_session, submit_review_with, viewer_beat, viewer_left, waited_on, SessionError, SessionStatus,
+};
 use editstudio_core::{layout::render_layout, Note, Page, Point, Rect, Review};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -96,6 +98,7 @@ fn look(page: &Page) -> u64 {
 fn session_view(dir: &Path) -> Value {
     match read_session(dir).ok().flatten() {
         Some(s) => json!({
+            "id": s.id,
             "status": s.status,
             "waited": s.status == SessionStatus::Open && waited_on(dir, &s),
             "output": s.output,
@@ -203,7 +206,10 @@ fn open_project(state: State<AppState>, path: PathBuf) -> Reply {
     let open = load(&path)?;
     let v = view(&open);
     state.smart.start();
-    *state.open.lock().unwrap() = Some(open);
+    let _ = viewer_beat(&open.dir);
+    if let Some(previous) = state.open.lock().unwrap().replace(open) {
+        viewer_left(&previous.dir);
+    }
     Ok(v)
 }
 
@@ -513,6 +519,25 @@ pub fn run() {
             cancel,
             open_url
         ])
-        .run(tauri::generate_context!())
-        .expect("editStudio failed to start");
+        .setup(|app| {
+            // Tell new rounds this window shows the project, so they reuse it.
+            let handle = app.handle().clone();
+            std::thread::spawn(move || loop {
+                let dir = handle.state::<AppState>().open.lock().unwrap().as_ref().map(|o| o.dir.clone());
+                if let Some(dir) = dir {
+                    let _ = viewer_beat(&dir);
+                }
+                std::thread::sleep(std::time::Duration::from_secs(2));
+            });
+            Ok(())
+        })
+        .build(tauri::generate_context!())
+        .expect("editStudio failed to start")
+        .run(|handle, event| {
+            if let tauri::RunEvent::Exit = event {
+                if let Some(open) = handle.state::<AppState>().open.lock().unwrap().as_ref() {
+                    viewer_left(&open.dir);
+                }
+            }
+        });
 }
