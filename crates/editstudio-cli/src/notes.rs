@@ -5,7 +5,7 @@ use crate::out::{Failure, Outcome};
 use crate::rounds::page_index;
 use editstudio_core::follow::{aligned_rect, classify_parent, normalize_note_parents};
 use editstudio_core::layout::layout_choices;
-use editstudio_core::project::{load_project, save_project};
+use editstudio_core::project::load_project;
 use editstudio_core::review::MAX_COMMENT_CHARS;
 use editstudio_core::{Note, Page, ParentLink, ParentState, Point, Rect, RectF, Review, Shape, Target};
 use serde_json::{json, Value};
@@ -156,13 +156,11 @@ fn review_note_index(review: &Review, id: &str) -> Option<Result<usize, Failure>
     )
 }
 
-pub fn add(project: &Path, page: Option<&str>, spot: Option<Spot>, text: &str, ownership: Ownership) -> Outcome {
-    let mut review = load_project(project)?;
+pub fn add(review: &mut Review, page: Option<&str>, spot: Option<Spot>, text: &str, ownership: Ownership) -> Outcome {
     let Some(spot) = spot else {
         // Review-level note, about all pages.
         let text = comment(text, true)?;
         review.notes.push(text.clone());
-        save_project(&review, project)?;
         return Ok(json!({ "note": { "id": format!("review-{}", review.notes.len()), "kind": "review", "comment": text } }));
     };
     let index = page_index(&review, page)?;
@@ -212,7 +210,6 @@ pub fn add(project: &Path, page: Option<&str>, spot: Option<Spot>, text: &str, o
     let position = page.notes.iter().position(|n| n.id == id).expect("just added");
     let listed = note_json(page, position);
     let page_id = page.id.clone();
-    save_project(&review, project)?;
     Ok(json!({ "page": page_id, "note": listed }))
 }
 
@@ -239,12 +236,10 @@ pub fn list(project: &Path, page: Option<&str>) -> Outcome {
     Ok(json!({ "reviewNotes": review_notes, "pages": pages }))
 }
 
-pub fn edit(project: &Path, page: Option<&str>, id: &str, text: &str) -> Outcome {
-    let mut review = load_project(project)?;
+pub fn edit(review: &mut Review, page: Option<&str>, id: &str, text: &str) -> Outcome {
     if let Some(index) = review_note_index(&review, id) {
         let index = index?;
         review.notes[index] = comment(text, true)?;
-        save_project(&review, project)?;
         return Ok(json!({ "note": { "id": id, "kind": "review", "comment": review.notes[index] } }));
     }
     let (p, i) = find_note(&review, page, id)?;
@@ -254,15 +249,12 @@ pub fn edit(project: &Path, page: Option<&str>, id: &str, text: &str) -> Outcome
     note.updated_at = editstudio_core::note::timestamp();
     let listed = note_json(&review.pages[p], i);
     let page_id = review.pages[p].id.clone();
-    save_project(&review, project)?;
     Ok(json!({ "page": page_id, "note": listed }))
 }
 
-pub fn remove(project: &Path, page: Option<&str>, id: &str) -> Outcome {
-    let mut review = load_project(project)?;
+pub fn remove(review: &mut Review, page: Option<&str>, id: &str) -> Outcome {
     if let Some(index) = review_note_index(&review, id) {
         let removed = review.notes.remove(index?);
-        save_project(&review, project)?;
         return Ok(json!({ "removed": id, "comment": removed }));
     }
     let (p, i) = find_note(&review, page, id)?;
@@ -271,7 +263,6 @@ pub fn remove(project: &Path, page: Option<&str>, id: &str) -> Outcome {
     review.pages[p].remove_note(&note_id)?;
     let page_id = review.pages[p].id.clone();
     let remaining = review.pages[p].notes.len();
-    save_project(&review, project)?;
     Ok(json!({ "page": page_id, "removed": note_id, "blockReturned": was_move, "notes": remaining }))
 }
 
@@ -285,8 +276,7 @@ pub enum Destination {
     By(Point, Option<f64>),
 }
 
-pub fn move_block(project: &Path, page: Option<&str>, from: Source, to: Destination, text: &str) -> Outcome {
-    let mut review = load_project(project)?;
+pub fn move_block(review: &mut Review, page: Option<&str>, from: Source, to: Destination, text: &str) -> Outcome {
     let index = page_index(&review, page)?;
     let page = &mut review.pages[index];
     let text = comment(text, false)?;
@@ -318,6 +308,5 @@ pub fn move_block(project: &Path, page: Option<&str>, from: Source, to: Destinat
     let position = page.notes.iter().position(|n| n.id == note_id).expect("movement note exists");
     let listed = note_json(page, position);
     let page_id = page.id.clone();
-    save_project(&review, project)?;
     Ok(json!({ "page": page_id, "note": listed }))
 }

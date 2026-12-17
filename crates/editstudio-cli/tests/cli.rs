@@ -304,3 +304,51 @@ fn annotate_and_move_from_the_command_line() {
     assert_eq!(run(&[&"remove", &p, &"info"]).0, 0);
     assert_eq!(run(&[&"remove", &p, &"home"]).0, 2);
 }
+
+#[test]
+fn an_abandoned_session_is_taken_over() {
+    let dir = Dir::new("abandoned");
+    let shot = dir.path("home.png");
+    screenshot(&shot, 30);
+    let p = dir.path("p");
+    assert_eq!(run(&[&"new", &p, &"--page", &shot]).0, 0);
+    let mut waiter = spawn(&[&"review", &p, &"--output", &dir.path("r1"), &"--no-launch"]);
+    wait_until_open(&p);
+    // The waiter beats: the session is visibly waited on.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !p.join("waiter.json").exists() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let (_, status) = run(&[&"status", &p]);
+    assert_eq!(status["session"]["waited"], true);
+    assert_eq!(run(&[&"review", &p, &"--output", &dir.path("r2"), &"--no-launch", &"--timeout", &"1"]).1["error"]["code"], "busy");
+    // The agent's process is killed and its heartbeat goes stale.
+    waiter.kill().unwrap();
+    waiter.wait().unwrap();
+    let path = p.join("waiter.json");
+    let mut beat: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    beat["heartbeatAt"] = "2020-01-01T00:00:00.000Z".into();
+    std::fs::write(&path, beat.to_string()).unwrap();
+    let (_, status) = run(&[&"status", &p]);
+    assert_eq!(status["session"]["waited"], false);
+    // A new round replaces the abandoned session instead of reporting busy.
+    let old = read_session(&p).unwrap().unwrap().id;
+    let (code, out) = run(&[&"review", &p, &"--output", &dir.path("r3"), &"--no-launch", &"--timeout", &"1"]);
+    assert_eq!((code, out["error"]["code"].as_str()), (7, Some("timeout")));
+    assert_ne!(read_session(&p).unwrap().unwrap().id, old);
+}
+
+#[test]
+fn pixel_ratio_reaches_the_feedback() {
+    let dir = Dir::new("ratio");
+    let shot = dir.path("home.png");
+    screenshot(&shot, 30);
+    let p = dir.path("p");
+    assert_eq!(run(&[&"new", &p, &"--page", &shot, &"--pixel-ratio", &"2"]).1["pages"][0]["pixelRatio"], 2.0);
+    assert_eq!(run(&[&"add", &p, &shot, &"--id", &"home", &"--replace"]).1["page"]["pixelRatio"], 2.0);
+    assert_eq!(run(&[&"add", &p, &shot, &"--id", &"x", &"--pixel-ratio", &"99"]).0, 2);
+    assert_eq!(run(&[&"note", &"add", &p, &"--page", &"home", &"--at", &"5,5", &"--comment", &"Here"]).0, 0);
+    assert_eq!(run(&[&"export", &p, &"--output", &dir.path("out")]).0, 0);
+    let feedback: Value = serde_json::from_str(&std::fs::read_to_string(dir.path("out/feedback.json")).unwrap()).unwrap();
+    assert_eq!(feedback["pages"][0]["pixelRatio"], 2.0);
+}

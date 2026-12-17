@@ -4,6 +4,7 @@
 use crate::out::{absolute, must_not_exist, not_exportable, Failure, Outcome};
 use editstudio_core::feedback::export_review;
 use editstudio_core::project::{load_project, save_project, PROJECT_FILE};
+use editstudio_core::session::{heartbeat, read_waiter, waited_on};
 use editstudio_core::review::{valid_page_id, MAX_PAGES};
 use editstudio_core::session::{
     cancel_session, expire_session, read_session, start_session, submit_session, Session, SessionStatus,
@@ -72,6 +73,7 @@ pub fn page_summary(page: &Page) -> Value {
         "size": { "w": page.image.width(), "h": page.image.height() },
         "notes": page.notes.len(),
         "regions": page.candidates.len(),
+        "pixelRatio": page.pixel_ratio,
         "hasFeedback": page.has_feedback(),
     })
 }
@@ -110,20 +112,23 @@ fn page_spec(spec: &str, taken: &[String]) -> Result<(String, PathBuf, Option<St
     Ok((id, path, title))
 }
 
-pub fn new(project: &Path, title: String, specs: &[String]) -> Outcome {
+pub fn new(project: &Path, title: String, specs: &[String], pixel_ratio: Option<f64>) -> Outcome {
+    let pixel_ratio = checked_ratio(pixel_ratio)?;
     if project.join(PROJECT_FILE).exists() || project.read_dir().is_ok_and(|mut d| d.next().is_some()) {
         return Err(Failure::new("output_exists", 5, format!("{} already exists and is not empty", project.display())));
     }
     if specs.len() > MAX_PAGES {
         return Err(Failure::invalid(format!("at most {MAX_PAGES} pages")));
     }
-    let mut review = Review { title, notes: Vec::new(), pages: Vec::new() };
+    let mut review = Review { title, ..Default::default() };
     for spec in specs {
         let taken: Vec<String> = review.pages.iter().map(|p| p.id.clone()).collect();
         let (id, path, title) = page_spec(spec, &taken)?;
         let image = load_image(&path)?;
         let title = title.unwrap_or_else(|| id.clone());
-        review.pages.push(new_page(image, id, title));
+        let mut page = new_page(image, id, title);
+        page.pixel_ratio = pixel_ratio.unwrap_or(1.0);
+        review.pages.push(page);
     }
     save_project(&review, project)?;
     Ok(json!({ "project": absolute(project)?, "pages": review.pages.iter().map(page_summary).collect::<Vec<_>>() }))
@@ -135,10 +140,21 @@ pub struct AddArgs {
     pub replace: bool,
     pub context: Option<String>,
     pub after: Option<String>,
+    pub pixel_ratio: Option<f64>,
 }
 
-pub fn add(project: &Path, image_path: &Path, args: AddArgs) -> Outcome {
-    let mut review = load_project(project)?;
+/// Image pixels per logical pixel: 1 by default, 2 for a typical HiDPI capture.
+pub fn checked_ratio(ratio: Option<f64>) -> Result<Option<f64>, Failure> {
+    match ratio {
+        Some(r) if !(r.is_finite() && (0.25..=8.0).contains(&r)) => {
+            Err(Failure::invalid("--pixel-ratio must be between 0.25 and 8"))
+        }
+        r => Ok(r),
+    }
+}
+
+pub fn add(review: &mut Review, image_path: &Path, args: AddArgs) -> Outcome {
+    let pixel_ratio = checked_ratio(args.pixel_ratio)?;
     let context = args
         .context
         .map(|c| serde_json::from_str::<Value>(&c))
@@ -161,6 +177,7 @@ pub fn add(project: &Path, image_path: &Path, args: AddArgs) -> Outcome {
             let old = &review.pages[i];
             let mut page = new_page(image, id.clone(), args.title.unwrap_or_else(|| old.title.clone()));
             page.context = context.or_else(|| old.context.clone());
+            page.pixel_ratio = pixel_ratio.unwrap_or(old.pixel_ratio);
             review.pages[i] = page;
             i
         }
@@ -170,6 +187,7 @@ pub fn add(project: &Path, image_path: &Path, args: AddArgs) -> Outcome {
             }
             let mut page = new_page(image, id.clone(), args.title.unwrap_or_else(|| id.clone()));
             page.context = context;
+            page.pixel_ratio = pixel_ratio.unwrap_or(1.0);
             let at = match &args.after {
                 Some(after) => page_index(&review, Some(after))? + 1,
                 None => review.pages.len(),
@@ -179,18 +197,15 @@ pub fn add(project: &Path, image_path: &Path, args: AddArgs) -> Outcome {
         }
     };
     let summary = page_summary(&review.pages[index]);
-    save_project(&review, project)?;
     Ok(json!({ "page": summary, "position": index + 1, "replaced": args.replace }))
 }
 
-pub fn remove(project: &Path, id: &str) -> Outcome {
-    let mut review = load_project(project)?;
+pub fn remove(review: &mut Review, id: &str) -> Outcome {
     let index = page_index(&review, Some(id))?;
     if review.pages.len() == 1 {
         return Err(Failure::invalid("a project keeps at least one page"));
     }
     review.pages.remove(index);
-    save_project(&review, project)?;
     Ok(json!({ "removed": id, "pages": review.pages.len() }))
 }
 
@@ -206,7 +221,14 @@ pub fn status(project: &Path) -> Outcome {
         "title": review.title,
         "reviewNotes": review.notes.len(),
         "pages": review.pages.iter().map(page_summary).collect::<Vec<_>>(),
-        "session": session.as_ref().map(session_json),
+        "session": session.as_ref().map(|s| {
+            let mut v = session_json(s);
+            if s.status == SessionStatus::Open {
+                v["waited"] = waited_on(project, s).into();
+                v["waiter"] = read_waiter(project).filter(|w| w.session == s.id).map(|w| w.pid).into();
+            }
+            v
+        }),
     }))
 }
 
@@ -251,7 +273,13 @@ fn submitted(session: &Session) -> Outcome {
 
 fn wait_for(project: &Path, session_id: &str, timeout: u64) -> Outcome {
     let deadline = Instant::now() + Duration::from_secs(timeout);
+    let mut last_beat: Option<Instant> = None;
     loop {
+        // Tell the UI (and any later `review`) that someone is still waiting.
+        if last_beat.is_none_or(|t| t.elapsed() >= Duration::from_secs(2)) {
+            let _ = heartbeat(project, session_id);
+            last_beat = Some(Instant::now());
+        }
         let session = read_session(project)?.ok_or_else(|| Failure::new("no_open_session", 4, "the session disappeared"))?;
         if session.id != session_id {
             return Err(Failure::new("busy", 4, "another session replaced this one"));

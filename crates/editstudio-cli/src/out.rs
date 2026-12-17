@@ -49,7 +49,11 @@ impl From<ProjectError> for Failure {
             ProjectError::Io(ref io) if io.kind() == std::io::ErrorKind::NotFound => {
                 Failure::new("project_not_found", 5, format!("{e} (create one with `editstudio new`)"))
             }
+            ProjectError::Io(ref io) if io.kind() == std::io::ErrorKind::TimedOut => {
+                Failure::new("project_locked", 5, e.to_string())
+            }
             ProjectError::Io(_) => Failure::io(e.to_string()),
+            ProjectError::Conflict { .. } => Failure::new("conflict", 5, e.to_string()),
             _ => Failure::new("invalid_project", 5, e.to_string()),
         }
     }

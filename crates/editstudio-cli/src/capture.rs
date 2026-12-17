@@ -95,7 +95,7 @@ pub fn capture(subject: Subject, crop: Option<Rect>, output: &Path, overwrite: b
     if output.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref() != Some("png") {
         return Err(Failure::invalid("--output must be a .png file"));
     }
-    let (image, source) = match subject {
+    let (image, ratio, source) = match subject {
         Subject::Monitor(index) => {
             let monitors = Monitor::all().map_err(unavailable)?;
             let monitor = match index {
@@ -110,12 +110,14 @@ pub fn capture(subject: Subject, crop: Option<Rect>, output: &Path, overwrite: b
                     .ok_or_else(|| unavailable("no monitor found"))?,
             };
             let image = monitor.capture_image().map_err(unavailable)?;
-            (image, json!({ "monitor": monitor.name().unwrap_or_default() }))
+            let ratio = monitor.scale_factor().unwrap_or(1.0);
+            (image, ratio, json!({ "monitor": monitor.name().unwrap_or_default() }))
         }
         Subject::Window(query) => {
             let window = find_window(&query)?;
             let image = window.capture_image().map_err(unavailable)?;
-            (image, json!({ "window": window_json(&window) }))
+            let ratio = window.current_monitor().and_then(|m| m.scale_factor()).unwrap_or(1.0);
+            (image, ratio, json!({ "window": window_json(&window) }))
         }
     };
     let image = match crop {
@@ -136,6 +138,8 @@ pub fn capture(subject: Subject, crop: Option<Rect>, output: &Path, overwrite: b
     Ok(json!({
         "image": absolute(output)?,
         "size": { "w": image.width(), "h": image.height() },
+        // Pass to `new`/`add --pixel-ratio` so coordinates map back to logical pixels.
+        "pixelRatio": ((ratio as f64) * 100.0).round() / 100.0,
         "source": source,
     }))
 }

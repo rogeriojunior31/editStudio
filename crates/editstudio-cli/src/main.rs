@@ -10,7 +10,9 @@ mod out;
 mod rounds;
 
 use clap::{ArgGroup, Args, Parser, Subcommand};
-use editstudio_core::{Point, Rect};
+use editstudio_core::project::update_project;
+use editstudio_core::{Point, Rect, Review};
+use std::path::Path;
 use out::{Failure, Outcome};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -54,6 +56,9 @@ enum Command {
         /// A screenshot: `[ID=]PATH[#TITLE]`. Repeat in page order. The id defaults to the file name.
         #[arg(long = "page", value_name = "[ID=]PATH[#TITLE]", required = true)]
         pages: Vec<String>,
+        /// Image pixels per logical (CSS) pixel of the screenshots, e.g. 2 on HiDPI.
+        #[arg(long)]
+        pixel_ratio: Option<f64>,
     },
     /// Add a page, or replace a page's screenshot for the next round (--replace).
     Add {
@@ -73,6 +78,9 @@ enum Command {
         /// Capture context as JSON, e.g. {"url": "...", "route": "..."}. Data for the agent.
         #[arg(long, value_name = "JSON")]
         context: Option<String>,
+        /// Image pixels per logical (CSS) pixel, e.g. 2 on HiDPI (--replace keeps the old one by default).
+        #[arg(long)]
+        pixel_ratio: Option<f64>,
     },
     /// Remove a page.
     Remove { project: PathBuf, id: String },
@@ -316,14 +324,20 @@ fn usage_failure(e: &clap::Error) -> Failure {
     }
 }
 
+/// Runs a change on the project under its lock: load, change, save.
+fn change(project: &Path, f: impl FnOnce(&mut Review) -> Outcome) -> Outcome {
+    update_project(project, f)
+}
+
 fn run(command: Command) -> (String, Outcome) {
     use Command as C;
     let (name, result) = match command {
-        C::New { project, title, pages } => ("new", rounds::new(&project, title, &pages)),
-        C::Add { project, image, id, title, replace, after, context } => {
-            ("add", rounds::add(&project, &image, rounds::AddArgs { id, title, replace, context, after }))
+        C::New { project, title, pages, pixel_ratio } => ("new", rounds::new(&project, title, &pages, pixel_ratio)),
+        C::Add { project, image, id, title, replace, after, context, pixel_ratio } => {
+            let args = rounds::AddArgs { id, title, replace, context, after, pixel_ratio };
+            ("add", change(&project, |r| rounds::add(r, &image, args)))
         }
-        C::Remove { project, id } => ("remove", rounds::remove(&project, &id)),
+        C::Remove { project, id } => ("remove", change(&project, |r| rounds::remove(r, &id))),
         C::Status { project } => ("status", rounds::status(&project)),
         C::Detect { image } => ("detect", rounds::detect(&image)),
         C::Note(note) => return run_note(note),
@@ -338,7 +352,7 @@ fn run(command: Command) -> (String, Outcome) {
                 (None, Some(d)) => notes::Destination::By(d, scale),
                 (None, None) => unreachable!("clap requires a destination"),
             };
-            ("move", notes::move_block(&project, page.page.as_deref(), source, destination, &comment))
+            ("move", change(&project, |r| notes::move_block(r, page.page.as_deref(), source, destination, &comment)))
         }
         C::Review { project, output, timeout, ui, no_launch } => {
             ("review", rounds::review(&project, &output, timeout, ui.ui, no_launch))
@@ -380,11 +394,15 @@ fn run_note(command: NoteCommand) -> (String, Outcome) {
             if review && page.page.is_some() {
                 return ("note add".into(), Err(Failure::invalid("--review notes belong to no page: drop --page")));
             }
-            ("note add", notes::add(&project, page.page.as_deref(), spot, &comment, ownership))
+            ("note add", change(&project, |r| notes::add(r, page.page.as_deref(), spot, &comment, ownership)))
         }
         N::List { project, page } => ("note list", notes::list(&project, page.page.as_deref())),
-        N::Edit { project, id, page, comment } => ("note edit", notes::edit(&project, page.page.as_deref(), &id, &comment)),
-        N::Remove { project, id, page } => ("note remove", notes::remove(&project, page.page.as_deref(), &id)),
+        N::Edit { project, id, page, comment } => {
+            ("note edit", change(&project, |r| notes::edit(r, page.page.as_deref(), &id, &comment)))
+        }
+        N::Remove { project, id, page } => {
+            ("note remove", change(&project, |r| notes::remove(r, page.page.as_deref(), &id)))
+        }
     };
     (name.to_owned(), result)
 }
