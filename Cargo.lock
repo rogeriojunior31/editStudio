@@ -1046,22 +1046,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
 
 [[package]]
-name = "editstudio-app"
-version = "0.1.0"
-dependencies = [
- "editstudio-cli",
- "editstudio-core",
- "editstudio-segment",
- "image",
- "serde",
- "serde_json",
- "tauri",
- "tauri-build",
- "tauri-plugin-dialog",
-]
-
-[[package]]
-name = "editstudio-cli"
+name = "editstudio"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
@@ -1073,6 +1058,21 @@ dependencies = [
  "tungstenite",
  "windows",
  "xcap",
+]
+
+[[package]]
+name = "editstudio-app"
+version = "0.1.0"
+dependencies = [
+ "editstudio",
+ "editstudio-core",
+ "editstudio-segment",
+ "image",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
 ]
 
 [[package]]

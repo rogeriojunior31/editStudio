@@ -4,6 +4,10 @@ description = "editStudio engine: region detection, annotations and feedback exp
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+authors.workspace = true
+keywords = ["screenshot", "annotation", "review", "ai-agents", "feedback"]
+categories = ["multimedia::images"]
 
 [dependencies]
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif"] }

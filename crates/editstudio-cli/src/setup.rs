@@ -6,8 +6,9 @@ use crate::out::{Failure, Outcome};
 use serde_json::json;
 use std::path::{Path, PathBuf};
 
-/// The skill shipped with this build.
-const SKILL: &str = include_str!("../../../skills/editstudio/SKILL.md");
+/// The skill shipped with this build: a copy of skills/editstudio/SKILL.md
+/// inside the crate, so it is in the published package too.
+const SKILL: &str = include_str!("../skill/SKILL.md");
 
 pub fn setup(remove: bool, path: bool, skill: bool) -> Outcome {
     let exe = std::env::current_exe().map_err(|e| Failure::io(e.to_string()))?;
@@ -133,6 +134,14 @@ mod user_path {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_embedded_skill_is_the_repository_skill() {
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../skills/editstudio/SKILL.md");
+        if let Ok(skill) = std::fs::read_to_string(repo) {
+            assert!(skill == SKILL, "copy skills/editstudio/SKILL.md to crates/editstudio-cli/skill/SKILL.md");
+        }
+    }
 
     #[test]
     fn path_entries_match_however_they_are_written() {

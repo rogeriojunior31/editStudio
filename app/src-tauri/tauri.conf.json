@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "identifier": "dev.editstudio.app",
   "build": {
-    "frontendDist": "../dist",
+    "frontendDist": "frontend",
     "devUrl": "http://localhost:5174",
     "beforeDevCommand": "npm run dev",
     "beforeBuildCommand": "npm run build"

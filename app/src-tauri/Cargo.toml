@@ -4,6 +4,13 @@ description = "editStudio review UI"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+authors.workspace = true
+keywords = ["screenshot", "review", "ai-agents", "tauri", "annotation"]
+categories = ["development-tools", "gui"]
+readme = "README.md"
+# The built frontend (vite outDir) ships in the package, so `cargo install` needs no Node.
+include = ["src/**", "build.rs", "tauri.conf.json", "capabilities/**", "gen/**", "icons/**", "frontend/**", "README.md", "Cargo.toml"]
 
 [lib]
 name = "editstudio_app"
@@ -13,9 +20,9 @@ crate-type = ["rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-editstudio-core = { path = "../../crates/editstudio-core" }
-editstudio-cli = { path = "../../crates/editstudio-cli" }
-editstudio-segment = { path = "../../crates/editstudio-segment" }
+editstudio-core = { path = "../../crates/editstudio-core", version = "0.1.0" }
+editstudio-cli = { package = "editstudio", path = "../../crates/editstudio-cli", version = "0.1.0" }
+editstudio-segment = { path = "../../crates/editstudio-segment", version = "0.1.0" }
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 serde = { version = "1", features = ["derive"] }

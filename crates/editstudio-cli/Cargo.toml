@@ -1,17 +1,25 @@
 [package]
-name = "editstudio-cli"
+name = "editstudio"
 description = "editStudio command line for agents: create reviews, wait for feedback, export"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+authors.workspace = true
+keywords = ["screenshot", "review", "ai-agents", "claude", "cli"]
+categories = ["command-line-utilities", "development-tools"]
+readme = "README.md"
+
+[lib]
+name = "editstudio_cli"
 
 [[bin]]
 name = "editstudio"
 path = "src/main.rs"
 
 [dependencies]
-editstudio-core = { path = "../editstudio-core" }
-editstudio-ocr = { path = "../editstudio-ocr" }
+editstudio-core = { path = "../editstudio-core", version = "0.1.0" }
+editstudio-ocr = { path = "../editstudio-ocr", version = "0.1.0" }
 clap = { version = "4", features = ["derive", "env"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif"] }
 serde_json = { version = "1", features = ["preserve_order"] }
@@ -23,4 +31,4 @@ base64 = "0.23.1"
 windows = { version = "0.62", features = ["Win32_System_Registry", "Win32_UI_WindowsAndMessaging", "Win32_Foundation"] }
 
 [dev-dependencies]
-editstudio-core = { path = "../editstudio-core" }
+editstudio-core = { path = "../editstudio-core", version = "0.1.0" }

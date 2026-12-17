@@ -4,6 +4,10 @@ description = "editStudio text reading: the text inside a marked area, with the 
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+authors.workspace = true
+keywords = ["ocr", "windows", "screenshot", "text"]
+categories = ["multimedia::images"]
 
 [dependencies]
 image = { version = "0.25", default-features = false, features = ["png"] }
