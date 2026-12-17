@@ -343,6 +343,9 @@ enum Command {
         #[arg(long)]
         no_skill: bool,
     },
+    /// Serve the Model Context Protocol over stdin/stdout, for agents that use MCP tools
+    /// (Claude Desktop, Cursor, VS Code, Codex...): start_review, wait_for_feedback, next_round...
+    Mcp,
     /// Check the installation: review UI, agent skill, screen capture.
     Doctor {
         #[command(flatten)]
@@ -476,6 +479,13 @@ fn main() -> ExitCode {
     let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
     let pretty = args.iter().any(|a| a == "--pretty");
     let (name, result) = match Cli::try_parse_from(&args) {
+        // The protocol owns stdout until the client disconnects.
+        Ok(Cli { command: Command::Mcp, .. }) => {
+            return match editstudio_cli::mcp::serve() {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(_) => ExitCode::FAILURE,
+            };
+        }
         Ok(cli) => run(cli.command),
         Err(e) if matches!(e.kind(), clap::error::ErrorKind::DisplayHelp | clap::error::ErrorKind::DisplayVersion) => {
             let _ = e.print();
@@ -669,6 +679,7 @@ fn run(command: Command) -> (String, Outcome) {
         C::Windows => ("windows", capture::windows()),
         C::Setup { remove, no_path, no_skill } => ("setup", editstudio_cli::setup::setup(remove, !no_path, !no_skill)),
         C::Doctor { ui } => ("doctor", rounds::doctor(ui.ui)),
+        C::Mcp => unreachable!("main serves MCP before running commands"),
     };
     (name.to_owned(), result)
 }

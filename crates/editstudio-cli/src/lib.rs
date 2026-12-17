@@ -2,6 +2,7 @@
 //! one implementation of annotating, moving blocks, rounds and capture.
 
 pub mod capture;
+pub mod mcp;
 pub mod notes;
 pub mod out;
 pub mod rounds;

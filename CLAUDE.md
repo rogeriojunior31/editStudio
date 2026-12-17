@@ -19,5 +19,6 @@ cargo test --workspace --locked
 - **Skill copy.** `skills/editstudio/SKILL.md` is the source; `crates/editstudio-cli/skill/SKILL.md` is the copy embedded in the build. Edit the first, then copy it over (a test fails when they differ).
 - **Version bump.** Change `[workspace.package] version` and the four `[workspace.dependencies]` versions in `Cargo.toml` together (`scripts/package.ps1` refuses drift). `tauri.conf.json` takes its version from Cargo.
 - **App dev mode.** `npm run dev:app` in `app`, not `npm run tauri dev`: the app's default `custom-protocol` feature serves the embedded frontend, which `dev:app` turns off to load Vite.
+- **MCP server (`editstudio mcp`, `crates/editstudio-cli/src/mcp.rs`).** Stdout is the protocol stream: tools run the CLI as a subprocess and read its JSON, so never print from the server itself. Test it with `npx @modelcontextprotocol/inspector --cli <exe> mcp --method tools/list`.
 - **Install tests touch the real machine.** `editstudio setup`, the installer and Scoop change the user PATH and `~/.claude/skills/editstudio`. Test them against a temporary `USERPROFILE` and install folder, or back up and restore both.
 - **Publishing is the person's call.** Pushing, tagging, GitHub releases and crates.io publishes need explicit approval each time (a crates.io version can never be deleted).

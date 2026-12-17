@@ -17,6 +17,7 @@
   <a href="#como-funciona-uma-rodada">Como funciona</a> ·
   <a href="#recursos">Recursos</a> ·
   <a href="#o-que-o-agente-recebe">O que o agente recebe</a> ·
+  <a href="#outros-agentes-mcp">MCP</a> ·
   <a href="docs/AGENT-CLI.md">Referência da CLI</a>
 </p>
 <p align="center"><a href="README.md">English</a> · <b>Português (Brasil)</b></p>
@@ -189,7 +190,7 @@ Isso instala:
 - o app de revisão ao lado dele;
 - a skill do Claude Code (`~/.claude/skills/editstudio`).
 
-Depois roda `editstudio doctor` para conferir tudo. Para outro agente, copie `skills/editstudio` para onde ele procura skills, ou aponte para [docs/AGENT-CLI.md](docs/AGENT-CLI.md).
+Depois roda `editstudio doctor` para conferir tudo. Para outro agente, use o [servidor MCP](#outros-agentes-mcp), copie `skills/editstudio` para onde ele procura skills, ou aponte para [docs/AGENT-CLI.md](docs/AGENT-CLI.md).
 
 Ou deixe o agente instalar. Cole isto no Claude Code, no Codex ou em qualquer agente com terminal:
 
@@ -198,6 +199,31 @@ Instale o editStudio a partir deste repositório: rode scripts\install.ps1, depo
 e me diga se falta alguma coisa. Quando funcionar, abra uma revisão da home do nosso app
 no celular e no desktop para eu marcar.
 ```
+
+## Outros agentes (MCP)
+
+Agentes que usam ferramentas [MCP](https://modelcontextprotocol.io) em vez de um terminal fazem as mesmas rodadas com `editstudio mcp`, um servidor que já vem no comando, então não há nada a mais para instalar. As ferramentas:
+
+| Ferramenta | O que faz |
+| --- | --- |
+| `start_review` | Recebe páginas web (em vários dispositivos, no tema claro ou escuro) ou arquivos de print e abre a janela de revisão. |
+| `wait_for_feedback` | Espera a pessoa em chamadas curtas, que ficam abaixo do limite de tempo das ferramentas. Quando ela termina, devolve o feedback com os prints anotados e os close-ups como imagens que o modelo vê. |
+| `next_round` | Recarrega as páginas que vieram de URLs, ou troca por prints novos, e abre a próxima rodada na mesma janela, com comparação antes/depois. |
+| `read_feedback`, `capture_screenshot`, `list_windows`, `check_setup` | Lê uma rodada anterior, tira print de uma janela ou monitor, lista o que dá para capturar, confere a instalação. |
+
+Enquanto o servidor roda, a janela mostra o agente como esperando, inclusive entre as chamadas. Se o cliente fechar, a janela mostra o agente como desconectado, e o trabalho da pessoa continua salvo.
+
+Adicione ao seu cliente:
+
+| Cliente | Configuração |
+| --- | --- |
+| Claude Code | `claude mcp add editstudio -- editstudio mcp` (ou use a skill que o instalador adiciona) |
+| Claude Desktop | `%APPDATA%\Claude\claude_desktop_config.json`: `"mcpServers": { "editstudio": { "command": "editstudio", "args": ["mcp"] } }` |
+| Cursor | `~/.cursor/mcp.json`: a mesma entrada `mcpServers` |
+| VS Code | `.vscode/mcp.json`: `"servers": { "editstudio": { "type": "stdio", "command": "editstudio", "args": ["mcp"] } }` |
+| Codex | `~/.codex/config.toml`: `[mcp_servers.editstudio]` com `command = "editstudio"` e `args = ["mcp"]` |
+
+Se o cliente não encontrar o `editstudio`, reinicie-o depois de instalar para ele ver o PATH novo, ou informe o caminho completo do `editstudio.exe`.
 
 ## Para desenvolvedores
 
