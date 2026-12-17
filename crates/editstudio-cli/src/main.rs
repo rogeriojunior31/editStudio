@@ -180,6 +180,20 @@ enum Command {
         #[command(flatten)]
         web: WebArgs,
     },
+    /// Load again the pages that came from URLs, the way they were taken, for the next round.
+    /// Each keeps the version last reviewed to compare with, like `add --replace`.
+    Recapture {
+        project: PathBuf,
+        /// Only these pages (repeat). Default: every page that came from a URL.
+        #[arg(long = "page", value_name = "ID")]
+        pages: Vec<String>,
+        /// Browser to use (default: the default browser, else an installed one).
+        #[arg(long, env = "EDITSTUDIO_BROWSER")]
+        browser: Option<PathBuf>,
+        /// Extra milliseconds to wait after each page loads.
+        #[arg(long, value_name = "MS", default_value_t = 500)]
+        wait: u64,
+    },
     /// Remove a page.
     Remove { project: PathBuf, id: String },
     /// Pages, note counts and the review session.
@@ -456,6 +470,60 @@ fn change(project: &Path, f: impl FnOnce(&mut Review) -> Outcome) -> Outcome {
     update_project(project, f)
 }
 
+/// When the person last finished a review of `project`, if ever.
+fn last_review(project: &Path) -> Option<String> {
+    editstudio_core::session::read_session(project)
+        .ok()
+        .flatten()
+        .filter(|s| s.status == editstudio_core::session::SessionStatus::Submitted)
+        .map(|s| s.updated_at)
+}
+
+/// Loads the URL pages again (outside the project lock: pages take seconds),
+/// then swaps them in. A page that fails to load keeps its screenshot.
+fn recapture(project: &Path, ids: &[String], browser: Option<PathBuf>, wait: u64) -> Outcome {
+    let base = WebArgs {
+        viewport: (1280, 800),
+        viewport_only: false,
+        scale: 1.0,
+        theme: ThemeArg::System,
+        wait,
+        browser,
+    }
+    .page(String::new())?;
+    let review = editstudio_core::project::load_project(project).map_err(Failure::from)?;
+    let targets = rounds::web_pages(&review, ids, &base)?;
+    let jobs: Vec<(String, editstudio_cli::web::Page)> = targets.iter().map(|(_, web)| (web.url.clone(), web.clone())).collect();
+    let mut loaded = Vec::new();
+    let mut failed = Vec::new();
+    for ((id, web), result) in targets.into_iter().zip(rounds::load_many(&jobs, &rounds::Sheet::default())) {
+        match result {
+            Ok(page) => loaded.push((id, web.url, page)),
+            Err(e) => failed.push(serde_json::json!({ "page": id, "url": web.url, "error": e.message })),
+        }
+    }
+    if loaded.is_empty() {
+        return Err(Failure::new("page_failed", 3, "no page could be loaded again (is the site running?)").with("failed", failed));
+    }
+    let last_review = last_review(project);
+    change(project, |r| {
+        let mut recaptured = Vec::new();
+        for (id, url, page) in loaded {
+            let args = rounds::AddArgs {
+                id: Some(id),
+                title: None,
+                replace: true,
+                context: None,
+                after: None,
+                pixel_ratio: None,
+                last_review: last_review.clone(),
+            };
+            recaptured.push(rounds::add(r, &url, page, args)?);
+        }
+        Ok(serde_json::json!({ "recaptured": recaptured, "failed": failed }))
+    })
+}
+
 fn run(command: Command) -> (String, Outcome) {
     use Command as C;
     let (name, result) = match command {
@@ -464,15 +532,12 @@ fn run(command: Command) -> (String, Outcome) {
             ("new", result)
         }
         C::Add { project, image, id, title, replace, after, context, pixel_ratio, sheet, web } => {
-            let last_review = editstudio_core::session::read_session(&project)
-                .ok()
-                .flatten()
-                .filter(|s| s.status == editstudio_core::session::SessionStatus::Submitted)
-                .map(|s| s.updated_at);
+            let last_review = last_review(&project);
             let args = rounds::AddArgs { id, title, replace, context, after, pixel_ratio, last_review };
             let loaded = web.page(String::new()).and_then(|web| rounds::load(&image, &sheet.sheet(), &web));
             ("add", loaded.and_then(|loaded| change(&project, |r| rounds::add(r, &image, loaded, args))))
         }
+        C::Recapture { project, pages, browser, wait } => ("recapture", recapture(&project, &pages, browser, wait)),
         C::Remove { project, id } => ("remove", change(&project, |r| rounds::remove(r, &id))),
         C::Status { project } => ("status", rounds::status(&project)),
         C::Detect { image } => ("detect", rounds::detect(&image)),

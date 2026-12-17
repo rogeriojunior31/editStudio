@@ -540,5 +540,24 @@ fn a_web_page_by_url_is_taken_whole() {
     assert_eq!(code, 0, "{out}");
     assert_eq!((&out["page"]["id"], &out["page"]["pixelRatio"]), (&serde_json::json!("tall-2"), &serde_json::json!(2.0)));
     let saved: Value = serde_json::from_str(&std::fs::read_to_string(project.join("project.json")).unwrap()).unwrap();
-    assert_eq!(saved["pages"][1]["context"], serde_json::json!({ "url": url, "title": "Tall" }));
+    assert_eq!(
+        saved["pages"][1]["context"],
+        serde_json::json!({ "url": url, "title": "Tall", "viewport": { "w": 1280, "h": 800 }, "fullPage": false })
+    );
+
+    // Next round: every URL page loaded again the way it was taken, the old one kept to compare.
+    let (code, out) = run(&[&"recapture", &project, &"--wait", &"0"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(out["recaptured"].as_array().unwrap().len(), 2);
+    assert_eq!((&out["recaptured"][1]["page"]["pixelRatio"], &out["recaptured"][1]["replaced"]), (&serde_json::json!(2.0), &serde_json::json!(true)));
+    assert_eq!(out["recaptured"][0]["capture"]["theme"], "light");
+    assert!(project.join("pages").join("tall.previous.png").exists());
+    let (code, out) = run(&[&"recapture", &project, &"--page", &"nope"]);
+    assert_eq!((code, out["error"]["code"].as_str()), (2, Some("not_found")), "{out}");
+
+    // The site is gone: nothing loads, nothing changes.
+    std::fs::remove_file(&html).unwrap();
+    let (code, out) = run(&[&"recapture", &project, &"--wait", &"0"]);
+    assert_eq!(out["error"]["code"], "page_failed", "{out}");
+    assert_ne!(code, 0);
 }

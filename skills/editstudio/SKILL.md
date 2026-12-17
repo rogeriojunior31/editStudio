@@ -79,7 +79,8 @@ Handed a feedback bundle directly? Go to step 5.
    Done when every item is mapped to the element and source file it concerns.
 
 6. **Fix.** Change the source for every item, then recapture the changed pages
-   and compare them with each item's request. Done when each `n` on every page
+   (`editstudio recapture <project>` loads every URL page again, the way it was
+   taken) and compare them with each item's request. Done when each `n` on every page
    and each top-level note is either implemented and seen in a new screenshot, or
    reported to the person with the reason it was not.
 
