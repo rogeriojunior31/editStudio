@@ -39,9 +39,11 @@ Handed a feedback bundle directly? Go to step 5.
 
 4. **Review.** Start
    `editstudio review .editstudio/<review-name> --output .editstudio/<review-name>-round-<N>`
-   with a new `--output` every round, **in the background** when your shell
+   with a new `--output` every round (add `--ui <path>` when the user names their
+   review UI), **in the background** when your shell
    supports it (Claude Code: `run_in_background`), and tell the person the
-   review is open. You are notified when it exits; it waits up to 30 minutes.
+   review is open. You are notified when it exits (up to 30 minutes): end your
+   turn or do other work meanwhile, rather than polling its output.
    Without background runs, use your longest tool timeout and, each time the call
    times out, run `editstudio wait .editstudio/<review-name>` to resume. Done when
    the response has `"status": "submitted"`, or an error.
