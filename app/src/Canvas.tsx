@@ -159,6 +159,8 @@ export function Canvas(props: Props) {
   const beforeX = previous && compare === "side" ? -(previous.size.w + COMPARE_GAP) : 0;
   const host = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
+  // The view the last fit set, to tell whether the person zoomed since.
+  const lastFit = useRef<View | null>(null);
   // Animated pages: the whole sheet, or one frame at a time.
   const clips = page.animation?.clips ?? null;
   const [clipIndex, setClipIndex] = useState(0);
@@ -217,6 +219,7 @@ export function Canvas(props: Props) {
     const pad = 40;
     if (frame) {
       // A frame is small: let pixel art grow up to 12x.
+      lastFit.current = null;
       const scale = Math.min((size.w - pad * 2) / frame.w, (size.h - pad * 2 - 56) / frame.h, 12);
       setView({ scale, ox: (size.w - frame.w * scale) / 2 - frame.x * scale, oy: (size.h - 56 - frame.h * scale) / 2 - frame.y * scale });
       return;
@@ -226,19 +229,27 @@ export function Canvas(props: Props) {
     const w = page.size.w - left;
     const h = Math.max(page.size.h, compare === "side" && previous ? previous.size.h : 0);
     const scale = Math.min((size.w - pad * 2) / w, (size.h - pad * 2) / h, 2);
-    setView({ scale, ox: (size.w - w * scale) / 2 - left * scale, oy: Math.max(pad, (size.h - h * scale) / 2) });
+    const fitted = { scale, ox: (size.w - w * scale) / 2 - left * scale, oy: Math.max(pad, (size.h - h * scale) / 2) };
+    lastFit.current = fitted;
+    setView(fitted);
   }, [size.w, size.h, page.size.w, page.size.h, beforeX, compare, previous, frame?.w, frame?.h, player]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Fit on a new page, a new window size before any zoom, on request, or when the view changes.
-  useEffect(fit, [page.id, props.fitSignal, size.w > 0, compare, player, clipIndex]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Fit on a new page or screenshot, on request, or when the view changes.
+  useEffect(fit, [page.id, page.size.w, page.size.h, props.fitSignal, size.w > 0, compare, player, clipIndex]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // A new page starts on its sheet.
+  // A resized window refits the page, unless the person zoomed or panned since.
+  useEffect(() => {
+    const last = lastFit.current;
+    if (last && view.scale === last.scale && view.ox === last.ox && view.oy === last.oy) fit();
+  }, [size.w, size.h]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // A new page (or a new screenshot of it) starts on its sheet.
   useEffect(() => {
     setPlayer(false);
     setPlaying(false);
     setClipIndex(0);
     setFrameIndex(0);
-  }, [page.id]);
+  }, [page.id, page.size.w, page.size.h]);
 
   // Playback, with each frame's own delay.
   useEffect(() => {

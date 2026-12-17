@@ -9,7 +9,7 @@ use editstudio_cli::out::{Failure, Outcome};
 use editstudio_core::layout::LayoutState;
 use editstudio_core::project::{load_project, save_project, ProjectError, PROJECT_FILE};
 use editstudio_core::session::{cancel_session, read_session, submit_review, waited_on, SessionError, SessionStatus};
-use editstudio_core::{layout::render_layout, Note, Point, Rect, Review};
+use editstudio_core::{layout::render_layout, Note, Page, Point, Rect, Review};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -81,10 +81,13 @@ fn none_open() -> Value {
     json!({ "code": "no_project", "message": "No project is open." })
 }
 
-/// Fingerprint of how a page looks (its layout edits), for image caching.
-fn look(layout: &Option<LayoutState>) -> u64 {
+/// Fingerprint of how a page looks, for image and smart-select caching: its
+/// screenshot (a page replaced under the same id gets a new one) and its
+/// layout edits.
+fn look(page: &Page) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    if let Some(l) = layout {
+    (&page.created_at, page.image.dimensions()).hash(&mut h);
+    if let Some(l) = &page.layout {
         format!("{:?}", editstudio_core::layout::layout_movements(l)).hash(&mut h);
     }
     h.finish()
@@ -110,7 +113,7 @@ fn view(open: &Open) -> Value {
         "reviewNotes": r.notes.iter().enumerate().map(|(i, c)| json!({ "id": format!("review-{}", i + 1), "comment": c })).collect::<Vec<_>>(),
         "pages": r.pages.iter().map(|p| {
             let mut v = notes::page_view(p);
-            v["look"] = format!("{:x}", look(&p.layout)).into();
+            v["look"] = format!("{:x}", look(p)).into();
             v
         }).collect::<Vec<_>>(),
         "session": session_view(&open.dir),
@@ -309,12 +312,12 @@ fn current_image(state: &AppState, page: &str) -> Option<(u64, Arc<image::RgbaIm
         Some(l) if !editstudio_core::layout::layout_movements(l).is_empty() => render_layout(&p.image, l),
         _ => p.image.clone(),
     };
-    Some((look(&p.layout), Arc::new(image)))
+    Some((look(p), Arc::new(image)))
 }
 
 fn page_look(state: &AppState, page: &str) -> Option<u64> {
     let guard = state.open.lock().unwrap();
-    guard.as_ref()?.review.page(page).map(|p| look(&p.layout))
+    guard.as_ref()?.review.page(page).map(look)
 }
 
 /// Prepares a page for smart select in the background (once per look).
@@ -455,7 +458,7 @@ fn page_image(app: &tauri::AppHandle, id: &str) -> Option<Vec<u8>> {
         None => (id, false),
     };
     let page = open.review.page(page_id)?;
-    let key = if previous { 0 } else { look(&page.layout) };
+    let key = if previous { 0 } else { look(page) };
     if let Some((k, bytes)) = open.images.get(id) {
         if *k == key {
             return Some(bytes.clone());

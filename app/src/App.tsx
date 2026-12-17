@@ -317,7 +317,7 @@ export function App() {
           {TOOLS.map(({ id, icon: Icon, label, key }) => (
             <button key={id} className="tool" aria-pressed={tool === id} title={`${t(label)} (${key})`} onClick={() => setTool(id)}>
               <Icon />
-              {t(label)}
+              <span className="tool-label">{t(label)}</span>
             </button>
           ))}
         </div>

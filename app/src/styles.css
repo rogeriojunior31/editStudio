@@ -200,6 +200,7 @@ button.page-url:hover .page-url-open {
 }
 
 .tools {
+  flex: none;
   display: flex;
   gap: 2px;
   padding: 2px;
@@ -230,10 +231,19 @@ button.page-url:hover .page-url-open {
   width: 15px;
   height: 15px;
 }
+/* Narrow windows: tools by icon (the name stays in the tooltip), so the
+   page title and the Finish button keep their room. */
+@media (max-width: 1440px) {
+  .tool-label {
+    display: none;
+  }
+  .tool {
+    padding: 0 8px;
+  }
+}
 
 .top-actions {
-  flex: 1;
-  min-width: 0;
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: flex-end;
