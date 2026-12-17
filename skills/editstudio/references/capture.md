@@ -85,6 +85,9 @@ items carry the `frame` they are on.
 - Other pages: capture again, then `add <project> <png> --id <id> --replace`.
 - A new route: `add` without `--replace` (`--after <id>` to place it). A route
   that is gone: `remove <project> <id>`.
+- A page the person removed from the review (`removed: true` in `status`,
+  `removedPages` in the feedback) stays out: `recapture` skips it, and
+  `add --replace` would put it back, so replace it only when the person asks.
 
 Replacing keeps the version last reviewed, with its notes, for the person to
 compare. `recapture` lists pages that failed to load in `failed`; they keep

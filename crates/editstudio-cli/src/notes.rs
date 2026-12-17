@@ -178,6 +178,7 @@ pub fn page_view(page: &Page) -> Value {
         "notes": (0..page.notes.len()).map(|i| note_json(page, i)).collect::<Vec<_>>(),
         "regions": selectable_regions(page),
         "hasFeedback": page.has_feedback(),
+        "removed": page.removed,
         "animation": page.animation,
         // The web page it was taken from, when it was.
         "url": page.context.as_ref().and_then(|c| c["url"].as_str()).filter(|u| crate::web::is_url(u)),

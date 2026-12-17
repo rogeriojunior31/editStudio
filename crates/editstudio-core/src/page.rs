@@ -44,6 +44,10 @@ pub struct Page {
     pub previous: Option<Box<PreviousPage>>,
     /// Where the frames are when the page is a sprite sheet or a GIF.
     pub animation: Option<crate::animation::Animation>,
+    /// The person took the page out of the review: it stays in the project
+    /// (they can put it back) but is not part of the feedback, and the agent
+    /// leaves it out of later rounds.
+    pub removed: bool,
 }
 
 impl Page {
@@ -60,6 +64,7 @@ impl Page {
             created_at: timestamp(),
             previous: None,
             animation: None,
+            removed: false,
         }
     }
 

@@ -80,6 +80,8 @@ pub fn validate_review(review: &Review) -> Vec<ExportIssue> {
     };
     if review.pages.is_empty() || review.pages.len() > MAX_PAGES {
         add(None, None, "page_count");
+    } else if review.pages.iter().all(|p| p.removed) {
+        add(None, None, "every_page_removed");
     }
     for note in &review.notes {
         if note.trim().is_empty() {
@@ -93,6 +95,10 @@ pub fn validate_review(review: &Review) -> Vec<ExportIssue> {
         let pid = Some(page.id.as_str());
         if !valid_page_id(&page.id) || !ids.insert(&page.id) {
             add(pid, None, "invalid_page_id");
+        }
+        if page.removed {
+            // Its notes are not exported, so they cannot hold the review back.
+            continue;
         }
         for note in &page.notes {
             let nid = Some(note.id.as_str());
@@ -372,7 +378,12 @@ pub fn export_review_with(review: &Review, read: Option<ReadText>) -> Result<Fee
     let mut files = BTreeMap::new();
     let mut pages = Vec::new();
     let mut unchanged = Vec::new();
+    let mut removed = Vec::new();
     for page in &review.pages {
+        if page.removed {
+            removed.push(json!({ "id": page.id, "title": page.title }));
+            continue;
+        }
         if !page.has_feedback() {
             unchanged.push(json!({ "id": page.id, "title": page.title }));
             continue;
@@ -425,7 +436,7 @@ pub fn export_review_with(review: &Review, read: Option<ReadText>) -> Result<Fee
         pages.push(Value::Object(entry));
     }
     let notes: Vec<&str> = review.notes.iter().map(|n| n.trim()).collect();
-    let json = json!({
+    let mut json = json!({
         "format": FORMAT,
         "version": VERSION,
         "exportedAt": timestamp(),
@@ -434,5 +445,9 @@ pub fn export_review_with(review: &Review, read: Option<ReadText>) -> Result<Fee
         "pages": pages,
         "unchangedPages": unchanged,
     });
+    if !removed.is_empty() {
+        // Taken out of the review by the person: leave them out of later rounds.
+        json["removedPages"] = json!(removed);
+    }
     Ok(FeedbackBundle { json: tidy(json), files })
 }

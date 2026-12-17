@@ -127,7 +127,13 @@ export function App() {
 
   const show = useCallback((p: Project) => {
     setProject(p);
-    setPageId((id) => (id && p.pages.some((x) => x.id === id) ? id : (p.pages[0]?.id ?? null)));
+    // Stay on the page shown while it is in the review; else the nearest one still in it.
+    setPageId((id) => {
+      const at = p.pages.findIndex((x) => x.id === id);
+      if (at >= 0 && !p.pages[at].removed) return id;
+      const after = p.pages.slice(Math.max(at, 0)).find((x) => !x.removed);
+      return (after ?? [...p.pages].reverse().find((x) => !x.removed) ?? p.pages[0])?.id ?? null;
+    });
   }, []);
 
   const openPath = useCallback(
@@ -274,8 +280,9 @@ export function App() {
           setSelected(null);
         }
         if (project && (e.key === "PageDown" || e.key === "PageUp")) {
-          const i = project.pages.findIndex((p) => p.id === pageId);
-          const next = project.pages[i + (e.key === "PageDown" ? 1 : -1)];
+          const kept = project.pages.filter((p) => !p.removed);
+          const i = kept.findIndex((p) => p.id === pageId);
+          const next = kept[i + (e.key === "PageDown" ? 1 : -1)];
           if (next) setPageId(next.id);
         }
       }
@@ -308,7 +315,7 @@ export function App() {
     { id: "undo", label: t("action.undo"), hint: "Ctrl+Z", run: () => run(api.undo()) },
     { id: "redo", label: t("action.redo"), hint: "Ctrl+Y", run: () => run(api.redo()) },
     { id: "fit", label: t("action.fit"), hint: "Ctrl+0", run: () => setFitSignal((n) => n + 1) },
-    ...project.pages.map((p) => ({
+    ...project.pages.filter((p) => !p.removed).map((p) => ({
       id: `page-${p.id}`,
       label: t("palette.goTo", { page: p.title }),
       run: () => {
@@ -363,7 +370,17 @@ export function App() {
         <WindowControls />
       </header>
 
-      <PagesPanel pages={project.pages} current={page.id} onPick={(id) => { setPageId(id); setSelected(null); }} />
+      <PagesPanel
+        pages={project.pages}
+        current={page.id}
+        onPick={(id) => { setPageId(id); setSelected(null); }}
+        onRemove={async (id) => {
+          const title = project.pages.find((p) => p.id === id)?.title ?? id;
+          setSelected(null);
+          if (!(await run(api.setPageRemoved(id, true)))) flash(t("pages.removedToast", { page: title }));
+        }}
+        onRestore={(id) => run(api.setPageRemoved(id, false))}
+      />
 
       <Canvas
         page={page}

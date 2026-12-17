@@ -79,6 +79,7 @@ before `feedback.json`, so once the JSON exists the whole bundle is complete.
 | `notes` | Comments about the whole review, across pages (shared components, global style). |
 | `pages` | Pages with feedback, in review order. |
 | `unchangedPages` | Pages reviewed with no feedback: id and title only, no images. Leave them as they are. |
+| `removedPages` | Present when the reviewer took pages out of the review: id and title only. Leave them out of later rounds. It is not a request to change the app: a comment says so when it is. |
 
 ### Page
 

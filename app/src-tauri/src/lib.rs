@@ -25,27 +25,29 @@ use tauri::{Manager, State};
 
 const UNDO_DEPTH: usize = 100;
 
-/// What undo restores: every note and layout edit, never images.
+/// What undo restores: every note and layout edit and which pages are in the
+/// review, never images.
 #[derive(Clone)]
 struct Snapshot {
     review_notes: Vec<String>,
-    pages: Vec<(String, Vec<Note>, Option<LayoutState>)>,
+    pages: Vec<(String, Vec<Note>, Option<LayoutState>, bool)>,
 }
 
 impl Snapshot {
     fn of(review: &Review) -> Self {
         Snapshot {
             review_notes: review.notes.clone(),
-            pages: review.pages.iter().map(|p| (p.id.clone(), p.notes.clone(), p.layout.clone())).collect(),
+            pages: review.pages.iter().map(|p| (p.id.clone(), p.notes.clone(), p.layout.clone(), p.removed)).collect(),
         }
     }
 
     fn restore(&self, review: &mut Review) {
         review.notes = self.review_notes.clone();
-        for (id, notes, layout) in &self.pages {
+        for (id, notes, layout, removed) in &self.pages {
             if let Some(page) = review.page_mut(id) {
                 page.notes = notes.clone();
                 page.layout = layout.clone();
+                page.removed = *removed;
             }
         }
     }
@@ -300,6 +302,12 @@ fn remove_note(state: State<AppState>, page: Option<String>, id: String) -> Repl
     edit(&state, |r| notes::remove(r, page.as_deref(), &id))
 }
 
+/// Takes a page out of the review, or puts it back. The screenshot stays.
+#[tauri::command]
+fn set_page_removed(state: State<AppState>, page: String, removed: bool) -> Reply {
+    edit(&state, |r| editstudio_cli::rounds::set_removed(r, &page, removed))
+}
+
 #[tauri::command]
 fn move_block(state: State<AppState>, page: String, from: Box4, to: Box4, comment: Option<String>) -> Reply {
     edit(&state, |r| {
@@ -509,6 +517,7 @@ pub fn run() {
             add_note,
             edit_note,
             remove_note,
+            set_page_removed,
             move_block,
             snap_rect,
             prepare_page,

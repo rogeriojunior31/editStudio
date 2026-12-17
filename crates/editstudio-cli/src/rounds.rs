@@ -146,6 +146,10 @@ pub fn page_summary(project: &Path, page: &Page) -> Value {
         "pixelRatio": page.pixel_ratio,
         "hasFeedback": page.has_feedback(),
     });
+    if page.removed {
+        // The person took it out of the review: leave it out of later rounds.
+        v["removed"] = json!(true);
+    }
     if let Some(animation) = &page.animation {
         // The agent sees what it set up: each clip's name and frame count.
         v["animation"] = json!(animation.clips.iter().map(|c| json!({ "name": c.name, "frames": c.frames.len() })).collect::<Vec<_>>());
@@ -377,11 +381,14 @@ pub fn add(project: &Path, review: &mut Review, target: &str, loaded: Loaded, ar
     let context = context.or(loaded.context);
     let pixel_ratio = pixel_ratio.or(loaded.pixel_ratio);
     let existing = review.pages.iter().position(|p| p.id == id);
+    // Replacing a page the person took out puts it back: the agent sent it on purpose.
+    let mut restored = false;
     let index = match (existing, args.replace) {
         (Some(_), false) => return Err(Failure::invalid(format!("page {id:?} exists: pass --replace to swap its screenshot"))),
         (None, true) => return Err(Failure::not_found(format!("no page {id:?} to replace")).with("pages", taken)),
         (Some(i), true) => {
             let old = &review.pages[i];
+            restored = old.removed;
             let mut page = new_page(image, id.clone(), args.title.unwrap_or_else(|| old.title.clone()), animation);
             page.context = context.or_else(|| old.context.clone());
             page.pixel_ratio = pixel_ratio.unwrap_or(old.pixel_ratio);
@@ -407,6 +414,9 @@ pub fn add(project: &Path, review: &mut Review, target: &str, loaded: Loaded, ar
     };
     let summary = page_summary(&absolute(project)?, &review.pages[index]);
     let mut out = json!({ "page": summary, "position": index + 1, "replaced": args.replace });
+    if restored {
+        out["restored"] = json!(true);
+    }
     if let Some(capture) = loaded.capture {
         out["capture"] = capture;
     }
@@ -414,11 +424,12 @@ pub fn add(project: &Path, review: &mut Review, target: &str, loaded: Loaded, ar
 }
 
 /// The pages of `review` that came from a URL, with how to take each again;
-/// `ids` picks some (each must have come from a URL), else all of them.
+/// `ids` picks some (each must have come from a URL), else all of them but the
+/// ones the person took out of the review.
 pub fn web_pages(review: &Review, ids: &[String], base: &crate::web::Page) -> Result<Vec<(String, crate::web::Page)>, Failure> {
     let again = |p: &Page| crate::web::again(base, p.context.as_ref(), p.pixel_ratio);
     if ids.is_empty() {
-        let pages: Vec<_> = review.pages.iter().filter_map(|p| Some((p.id.clone(), again(p)?))).collect();
+        let pages: Vec<_> = review.pages.iter().filter(|p| !p.removed).filter_map(|p| Some((p.id.clone(), again(p)?))).collect();
         if pages.is_empty() {
             return Err(Failure::invalid("no page of this project came from a URL: recapture those with `add --replace`"));
         }
@@ -432,6 +443,17 @@ pub fn web_pages(review: &Review, ids: &[String], base: &crate::web::Page) -> Re
             Ok((id.clone(), web))
         })
         .collect()
+}
+
+/// Takes a page out of the review (`removed`), or puts it back: what the
+/// review window does. The page stays in the project either way.
+pub fn set_removed(review: &mut Review, id: &str, removed: bool) -> Outcome {
+    let index = page_index(review, Some(id))?;
+    if removed && review.pages.iter().enumerate().all(|(i, p)| i == index || p.removed) {
+        return Err(Failure::invalid("a review keeps at least one page: cancel the review instead"));
+    }
+    review.pages[index].removed = removed;
+    Ok(json!({ "page": id, "removed": removed }))
 }
 
 pub fn remove(review: &mut Review, id: &str) -> Outcome {
@@ -491,7 +513,7 @@ fn submitted(session: &Session) -> Outcome {
     let pages = json["pages"].as_array().cloned().unwrap_or_default();
     let per_page: Vec<Value> =
         pages.iter().map(|p| json!({ "id": p["id"], "items": count(&p["items"]), "moved": p["images"].get("result").is_some() })).collect();
-    Ok(json!({
+    let mut out = json!({
         "status": "submitted",
         "session": session.id,
         "feedback": feedback,
@@ -501,7 +523,12 @@ fn submitted(session: &Session) -> Outcome {
         "reviewNotes": json["notes"].as_array().map_or(0, Vec::len),
         "pages": per_page,
         "unchangedPages": json["unchangedPages"].as_array().map_or(0, Vec::len),
-    }))
+    });
+    if let Some(removed) = json["removedPages"].as_array() {
+        // The ids, so the agent leaves them out of the next round without opening the file.
+        out["removedPages"] = removed.iter().map(|p| p["id"].clone()).collect();
+    }
+    Ok(out)
 }
 
 fn wait_for(project: &Path, session_id: &str, timeout: u64) -> Outcome {

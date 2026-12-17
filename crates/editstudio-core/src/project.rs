@@ -117,6 +117,8 @@ struct PageFile {
     previous: Option<PreviousFile>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     animation: Option<crate::animation::Animation>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    removed: bool,
 }
 
 /// The replaced screenshot's record; its image is `pages/<id>.previous.png`.
@@ -316,6 +318,7 @@ pub(crate) fn save_locked(review: &Review, dir: &Path) -> Result<u64, ProjectErr
                 PreviousFile { created_at: prev.created_at.clone(), image_hash: Some(hash), notes: prev.notes.clone() }
             }),
             animation: page.animation.clone(),
+            removed: page.removed,
         });
     }
     let revision = review.revision + 1;
@@ -409,6 +412,7 @@ pub fn load_project(dir: &Path) -> Result<Review, ProjectError> {
             created_at: p.created_at,
             previous,
             animation: p.animation,
+            removed: p.removed,
         });
     }
     check_review(&review)?;

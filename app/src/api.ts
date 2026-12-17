@@ -33,6 +33,8 @@ export type Page = {
   notes: Note[];
   regions: Region[];
   hasFeedback: boolean;
+  /** Taken out of the review by the person; the screenshot stays in the project. */
+  removed: boolean;
   look: string;
   /** Sprite sheet or GIF: where each frame is, clip by clip. */
   animation: { clips: Clip[] } | null;
@@ -91,6 +93,7 @@ export const api = {
     invoke<Edit>("add_note", { page, note, comment, ownership: ownership ?? null }),
   editNote: (page: string | null, id: string, comment: string) => invoke<Edit>("edit_note", { page, id, comment }),
   removeNote: (page: string | null, id: string) => invoke<Edit>("remove_note", { page, id }),
+  setPageRemoved: (page: string, removed: boolean) => invoke<Edit>("set_page_removed", { page, removed }),
   moveBlock: (page: string, from: Rect, to: Rect) => invoke<Edit>("move_block", { page, from, to, comment: null }),
   objectsAt: (page: string, x: number, y: number) => invoke<{ rects: Rect[]; best: number } | null>("objects_at", { page, x, y }),
   preparePage: (page: string) => invoke<void>("prepare_page", { page }),

@@ -397,6 +397,69 @@ button.page-url:hover .page-url-open {
   background: var(--raised);
   box-shadow: inset 0 0 0 1px var(--line-strong);
 }
+.page-row {
+  position: relative;
+}
+/* Over the thumbnail's corner, shown on hover or keyboard focus. */
+.page-remove {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  width: 24px;
+  height: 24px;
+  background: rgb(18 18 22 / 0.85);
+  box-shadow: 0 0 0 1px var(--line-strong);
+  opacity: 0;
+}
+.page-remove svg {
+  width: 14px;
+  height: 14px;
+}
+.page-row:hover .page-remove,
+.page-remove:focus-visible {
+  opacity: 1;
+}
+.page-remove:hover:not(:disabled) {
+  background: var(--raised);
+  color: var(--danger);
+}
+
+.pages-removed {
+  margin-top: 12px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.pages-removed-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 4px 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-3);
+}
+.pages-removed-head .count {
+  font: 500 11px var(--mono);
+}
+.page-removed {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 4px;
+  min-height: 32px;
+}
+.page-removed .page-name {
+  color: var(--text-3);
+}
+.btn-small {
+  height: 24px;
+  padding: 0 8px;
+  gap: 6px;
+  font-size: 12px;
+  flex: none;
+}
+
 .page-thumb {
   display: block;
   width: 100%;
@@ -800,8 +863,9 @@ button.page-url:hover .page-url-open {
   .icon-btn,
   .btn,
   .page-item,
+  .page-remove,
   .note {
-    transition: background-color 80ms ease-out, color 80ms ease-out;
+    transition: background-color 80ms ease-out, color 80ms ease-out, opacity 80ms ease-out;
   }
 }
 

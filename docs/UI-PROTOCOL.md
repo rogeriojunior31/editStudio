@@ -41,7 +41,10 @@ have changed.
 - Load the project with `editstudio_core::load_project` and edit `Review` / `Page`
   values through the engine (`Page::set_layout`, `Page::move_region`,
   `Page::remove_note`, `follow::classify_parent`, `CandidatePicker`, layout
-  functions).
+  functions). Taking a page out of the review sets `Page::removed`
+  (`editstudio_cli::rounds::set_removed`): the screenshot stays, the page is
+  left out of the feedback (listed in `removedPages`) and of `recapture`, and
+  setting it back to false restores it. At least one page stays in.
 - Save whenever you like with `save_project`; it returns the new revision: store
   it in `review.revision`. Saving never submits.
 - The agent may change the project meanwhile (a page replaced, a note added).

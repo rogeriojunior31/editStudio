@@ -616,3 +616,33 @@ fn review_notes_a_round_delivered_do_not_come_back_in_the_next() {
     let feedback: Value = serde_json::from_str(&std::fs::read_to_string(dir.path("round-2").join("feedback.json")).unwrap()).unwrap();
     assert_eq!(feedback["notes"], serde_json::json!(["And bigger titles"]));
 }
+
+#[test]
+fn a_page_the_person_removed_is_left_out_of_the_feedback_and_later_rounds() {
+    use editstudio_core::{load_project, save_project};
+    let dir = Dir::new("removed-page");
+    let p = setup(&dir);
+    // A note the person left unfinished on the page they then remove.
+    assert_eq!(run(&[&"note", &"add", &p, &"--page", &"Settings-Page", &"--at", &"5,5", &"--comment", &"Old idea"]).0, 0);
+    let mut review = load_project(&p).unwrap();
+    review.page_mut("Settings-Page").unwrap().notes[0].comment.clear();
+    assert!(editstudio_cli::rounds::set_removed(&mut review, "Settings-Page", true).is_ok());
+    // The last page in the review stays: cancelling is how to send nothing.
+    assert_eq!(editstudio_cli::rounds::set_removed(&mut review, "home", true).unwrap_err().code, "invalid_arguments");
+    save_project(&review, &p).unwrap();
+
+    assert_eq!(run(&[&"status", &p]).1["pages"][1]["removed"], true);
+    let (code, out) = run(&[&"export", &p, &"--output", &dir.path("fb")]);
+    assert_eq!(code, 0, "{out}");
+    let feedback: Value = serde_json::from_str(&std::fs::read_to_string(dir.path("fb").join("feedback.json")).unwrap()).unwrap();
+    assert_eq!(feedback["removedPages"], serde_json::json!([{ "id": "Settings-Page", "title": "Settings-Page" }]));
+    assert_eq!(feedback["unchangedPages"], serde_json::json!([{ "id": "home", "title": "home" }]));
+    assert!(!dir.path("fb").join("pages/Settings-Page").exists());
+
+    // The agent sending the page again on purpose puts it back.
+    let shot = dir.path("settings-2.png");
+    screenshot(&shot, 120);
+    let (code, out) = run(&[&"add", &p, &shot, &"--id", &"Settings-Page", &"--replace"]);
+    assert_eq!((code, &out["restored"]), (0, &Value::Bool(true)), "{out}");
+    assert!(run(&[&"status", &p]).1["pages"][1].get("removed").is_none());
+}
