@@ -129,6 +129,7 @@ pub fn capture(subject: Subject, crop: Option<Rect>, output: &Path, overwrite: b
                 "url": page.url,
                 "viewport": { "w": page.viewport.0, "h": page.viewport.1 },
                 "fullPage": page.full,
+                "browser": shot.browser.display().to_string(),
             });
             if shot.truncated {
                 source["truncated"] = json!("the page is taller than one capture holds: the bottom was cut");

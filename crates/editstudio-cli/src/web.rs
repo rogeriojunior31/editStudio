@@ -1,11 +1,13 @@
-//! Web pages by URL: a headless Edge or Chrome, driven over the DevTools
-//! protocol, loads the page and takes it whole (not only what fits on screen).
+//! Web pages by URL: a headless browser loads the page and takes it whole (not
+//! only what fits on screen). Chromium browsers (Edge, Chrome, Brave, Helium...)
+//! are driven over the DevTools protocol, Firefox over WebDriver BiDi.
 
 use crate::out::Failure;
-use base64::Engine;
+use base64::Engine as _;
 use image::RgbaImage;
 use serde_json::{json, Value};
-use std::io::ErrorKind;
+use std::collections::HashSet;
+use std::io::{BufRead, BufReader, ErrorKind};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -31,6 +33,8 @@ pub struct Shot {
     pub image: RgbaImage,
     pub url: String,
     pub title: String,
+    /// The browser that took it.
+    pub browser: PathBuf,
     /// The page was taller than one capture can hold and was cut at the bottom.
     pub truncated: bool,
     /// The page was still loading when the time ran out.
@@ -39,6 +43,8 @@ pub struct Shot {
 
 /// Longest the page may take to load before it is taken as it is.
 const LOAD_TIMEOUT: Duration = Duration::from_secs(30);
+/// The network counts as done after this long with no request open.
+const QUIET: Duration = Duration::from_millis(500);
 /// Tallest capture, in device pixels: GPU textures stop there.
 const MAX_HEIGHT: f64 = 16384.0;
 
@@ -50,11 +56,29 @@ fn browser_missing() -> Failure {
     Failure::new(
         "browser_not_found",
         3,
-        "no Edge, Chrome or Chromium found to load the page: pass --browser <path> or set EDITSTUDIO_BROWSER",
+        "no Firefox, Edge, Chrome or other Chromium browser found to load the page: pass --browser <path> or set EDITSTUDIO_BROWSER",
     )
 }
 
-/// Edge or Chrome: the one given, else the usual install places.
+/// How a browser is driven.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Kind {
+    Chromium,
+    Firefox,
+}
+
+/// Firefox and its forks by their program name; anything else is taken for Chromium.
+pub fn kind_of(path: &Path) -> Kind {
+    let name = path.file_stem().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+    if ["firefox", "librewolf", "waterfox", "floorp", "zen"].iter().any(|f| name.contains(f)) {
+        Kind::Firefox
+    } else {
+        Kind::Chromium
+    }
+}
+
+/// The browser to use: the one given, else the person's default browser,
+/// else any installed Chromium browser or Firefox.
 fn find_browser(given: Option<PathBuf>) -> Result<PathBuf, Failure> {
     if let Some(path) = given.or_else(|| std::env::var_os("EDITSTUDIO_BROWSER").map(PathBuf::from)) {
         return if path.is_file() {
@@ -65,10 +89,12 @@ fn find_browser(given: Option<PathBuf>) -> Result<PathBuf, Failure> {
     }
     let mut candidates: Vec<PathBuf> = Vec::new();
     if cfg!(windows) {
-        // Where installers register them (Edge, Chrome, Brave and other Chromium browsers).
-        for exe in ["msedge.exe", "chrome.exe", "brave.exe"] {
+        candidates.extend(default_browser());
+        // Where installers register them.
+        for exe in ["msedge.exe", "chrome.exe", "brave.exe", "firefox.exe"] {
             for hive in ["HKCU", "HKLM"] {
-                candidates.extend(registered(&format!(r"{hive}\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{exe}")));
+                let key = format!(r"{hive}\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{exe}");
+                candidates.extend(reg_value(&key, None).map(|v| PathBuf::from(v.trim_matches('"'))));
             }
         }
         let env = |var: &str, default: &str| std::env::var_os(var).map_or_else(|| PathBuf::from(default), PathBuf::from);
@@ -80,15 +106,17 @@ fn find_browser(given: Option<PathBuf>) -> Result<PathBuf, Failure> {
         if let Some(local) = std::env::var_os("LOCALAPPDATA") {
             candidates.push(Path::new(&local).join(r"Google\Chrome\Application\chrome.exe"));
         }
+        candidates.push(programs.join(r"Mozilla Firefox\firefox.exe"));
         // Windows 11 ships Edge's engine even where Edge itself was removed.
         candidates.extend(newest_edge_core(&x86.join(r"Microsoft\EdgeCore")));
     } else if cfg!(target_os = "macos") {
         for app in ["Google Chrome", "Microsoft Edge", "Chromium"] {
             candidates.push(PathBuf::from(format!("/Applications/{app}.app/Contents/MacOS/{app}")));
         }
+        candidates.push(PathBuf::from("/Applications/Firefox.app/Contents/MacOS/firefox"));
     } else if let Some(path) = std::env::var_os("PATH") {
         for dir in std::env::split_paths(&path) {
-            for name in ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "microsoft-edge"] {
+            for name in ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "microsoft-edge", "firefox"] {
                 candidates.push(dir.join(name));
             }
         }
@@ -97,17 +125,43 @@ fn find_browser(given: Option<PathBuf>) -> Result<PathBuf, Failure> {
 }
 
 /// The browser `capture --url` would use, for `doctor`.
-pub fn installed_browser() -> Option<String> {
-    find_browser(None).ok().map(|p| p.display().to_string())
+pub fn installed_browser() -> Option<Value> {
+    let path = find_browser(None).ok()?;
+    let kind = match kind_of(&path) {
+        Kind::Chromium => "chromium",
+        Kind::Firefox => "firefox",
+    };
+    Some(json!({ "path": path.display().to_string(), "kind": kind }))
 }
 
-/// The program a Windows "App Paths" registry key points to.
-fn registered(key: &str) -> Option<PathBuf> {
-    let out = Command::new("reg").args(["query", key, "/ve"]).stderr(Stdio::null()).output().ok()?;
+/// A registry value (`None`: the key's default value) on Windows.
+fn reg_value(key: &str, name: Option<&str>) -> Option<String> {
+    let mut command = Command::new("reg");
+    command.args(["query", key]);
+    match name {
+        Some(name) => command.args(["/v", name]),
+        None => command.arg("/ve"),
+    };
+    let out = command.stderr(Stdio::null()).output().ok()?;
     let text = String::from_utf8_lossy(&out.stdout);
     // "    (Default)    REG_SZ    C:\...\chrome.exe" (the label is localized).
-    let value = text.lines().find_map(|line| line.split_once("REG_SZ").map(|(_, v)| v.trim()))?;
-    Some(PathBuf::from(value.trim_matches('"')))
+    text.lines().find_map(|line| line.split_once("REG_SZ").map(|(_, v)| v.trim().to_owned()))
+}
+
+/// The program that opens https links: the person's default browser.
+fn default_browser() -> Option<PathBuf> {
+    let choice = r"HKCU\Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice";
+    let prog_id = reg_value(choice, Some("ProgId"))?;
+    // `"C:\Program Files\Mozilla Firefox\firefox.exe" -osint -url "%1"`
+    let command = reg_value(&format!(r"HKCR\{prog_id}\shell\open\command"), None)?;
+    let exe = match command.strip_prefix('"') {
+        Some(rest) => rest.split('"').next()?.to_owned(),
+        None => {
+            let end = command.to_ascii_lowercase().find(".exe")? + 4;
+            command[..end].to_owned()
+        }
+    };
+    Some(PathBuf::from(exe))
 }
 
 fn newest_edge_core(dir: &Path) -> Option<PathBuf> {
@@ -129,6 +183,13 @@ struct Browser {
 
 impl Drop for Browser {
     fn drop(&mut self) {
+        // Asked to close already: give it a moment to do so cleanly.
+        for _ in 0..30 {
+            if matches!(self.child.try_wait(), Ok(Some(_))) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
         let _ = self.child.kill();
         let _ = self.child.wait();
         // The browser lets go of its profile a moment after it exits.
@@ -141,59 +202,27 @@ impl Drop for Browser {
     }
 }
 
-fn launch(path: &Path, viewport: (u32, u32)) -> Result<(Browser, String), Failure> {
+fn new_profile() -> Result<PathBuf, Failure> {
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
     let profile = std::env::temp_dir().join(format!("editstudio-browser-{}-{nanos}", std::process::id()));
     std::fs::create_dir_all(&profile).map_err(|e| Failure::io(format!("{}: {e}", profile.display())))?;
-    let child = Command::new(path)
-        .arg("--headless=new")
-        .arg("--remote-debugging-port=0")
-        .arg(format!("--user-data-dir={}", profile.display()))
-        .arg(format!("--window-size={},{}", viewport.0, viewport.1))
-        .args([
-            "--no-first-run",
-            "--no-default-browser-check",
-            "--disable-extensions",
-            "--disable-sync",
-            "--disable-background-networking",
-            "--hide-scrollbars",
-            "--mute-audio",
-            "about:blank",
-        ])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| failed(format!("could not start {}: {e}", path.display())))?;
-    let browser = Browser { child, profile };
-    // The browser writes the port it picked, and its endpoint, to this file.
-    let file = browser.profile.join("DevToolsActivePort");
-    let start = Instant::now();
-    loop {
-        if let Ok(text) = std::fs::read_to_string(&file) {
-            let mut lines = text.lines();
-            if let (Some(port), Some(endpoint)) = (lines.next(), lines.next()) {
-                let url = format!("ws://127.0.0.1:{}{}", port.trim(), endpoint.trim());
-                return Ok((browser, url));
-            }
-        }
-        if start.elapsed() > Duration::from_secs(20) {
-            return Err(failed(format!("{} started but did not open its DevTools port", path.display())));
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    Ok(profile)
 }
 
-/// One DevTools connection: commands answered in order, events kept for later.
-struct Cdp {
+fn not_started(path: &Path, e: impl std::fmt::Display) -> Failure {
+    failed(format!("could not start {}: {e}", path.display()))
+}
+
+/// One WebSocket to the browser: commands answered by id, events kept for later.
+struct Socket {
     ws: WebSocket<MaybeTlsStream<TcpStream>>,
     next: u64,
     events: Vec<Value>,
 }
 
-impl Cdp {
+impl Socket {
     fn connect(url: &str) -> Result<Self, Failure> {
-        let (ws, _) = tungstenite::connect(url).map_err(|e| failed(format!("DevTools connection: {e}")))?;
+        let (ws, _) = tungstenite::connect(url).map_err(|e| failed(format!("browser connection: {e}")))?;
         if let MaybeTlsStream::Plain(stream) = ws.get_ref() {
             let _ = stream.set_read_timeout(Some(Duration::from_millis(100)));
         }
@@ -210,22 +239,21 @@ impl Cdp {
         }
     }
 
-    fn call(&mut self, session: Option<&str>, method: &str, params: Value) -> Result<Value, Failure> {
+    /// Sends `message` with a fresh id and returns the answer's `result`.
+    fn send(&mut self, mut message: Value) -> Result<Value, Failure> {
         let id = self.next;
         self.next += 1;
-        let mut message = json!({ "id": id, "method": method, "params": params });
-        if let Some(session) = session {
-            message["sessionId"] = json!(session);
-        }
-        self.ws
-            .send(Message::Text(message.to_string().into()))
-            .map_err(|e| failed(format!("DevTools {method}: {e}")))?;
-        let deadline = Instant::now() + LOAD_TIMEOUT;
+        message["id"] = json!(id);
+        let method = message["method"].as_str().unwrap_or_default().to_owned();
+        self.ws.send(Message::Text(message.to_string().into())).map_err(|e| failed(format!("browser {method}: {e}")))?;
+        let deadline = Instant::now() + LOAD_TIMEOUT + LOAD_TIMEOUT;
         while Instant::now() < deadline {
             let Some(reply) = self.receive()? else { continue };
             if reply["id"].as_u64() == Some(id) {
                 if let Some(error) = reply.get("error") {
-                    return Err(failed(format!("DevTools {method}: {}", error["message"].as_str().unwrap_or("error"))));
+                    // DevTools: {error: {message}}; BiDi: {error: "code", message}.
+                    let text = error["message"].as_str().or(reply["message"].as_str()).or(error.as_str());
+                    return Err(failed(format!("browser {method}: {}", text.unwrap_or("error"))));
                 }
                 return Ok(reply["result"].clone());
             }
@@ -233,24 +261,21 @@ impl Cdp {
                 self.events.push(reply);
             }
         }
-        Err(failed(format!("DevTools {method}: no answer")))
+        Err(failed(format!("browser {method}: no answer")))
     }
 
-    /// Waits for an event that `wanted` accepts; false when `until` passes first.
-    fn wait_for(&mut self, until: Instant, wanted: impl Fn(&Value) -> bool) -> Result<bool, Failure> {
-        if let Some(i) = self.events.iter().position(&wanted) {
-            self.events.drain(..=i);
-            return Ok(true);
+    /// DevTools command, to the browser or to one page's session.
+    fn cdp(&mut self, session: Option<&str>, method: &str, params: Value) -> Result<Value, Failure> {
+        let mut message = json!({ "method": method, "params": params });
+        if let Some(session) = session {
+            message["sessionId"] = json!(session);
         }
-        self.events.clear();
-        while Instant::now() < until {
-            if let Some(event) = self.receive()? {
-                if wanted(&event) {
-                    return Ok(true);
-                }
-            }
-        }
-        Ok(false)
+        self.send(message)
+    }
+
+    /// WebDriver BiDi command.
+    fn bidi(&mut self, method: &str, params: Value) -> Result<Value, Failure> {
+        self.send(json!({ "method": method, "params": params }))
     }
 }
 
@@ -265,77 +290,296 @@ const SCROLL_THROUGH: &str = "(async () => {
   await pause(300);
 })()";
 
+/// Scrollbars take no room and do not show, like on a phone or a Mac.
+const HIDE_SCROLLBARS: &str = "document.documentElement.style.scrollbarWidth = 'none'";
+
+const PAGE_HEIGHT: &str =
+    "Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0)";
+
+/// Height to take in CSS pixels, and whether the page is taller than that.
+fn clip_height(page: &Page, content: f64) -> (f64, bool) {
+    let height = if page.full { content.ceil().max(page.viewport.1 as f64) } else { page.viewport.1 as f64 };
+    let tallest = (MAX_HEIGHT / page.scale).floor();
+    (height.min(tallest), height > tallest)
+}
+
+fn decode(data: &Value) -> Result<RgbaImage, Failure> {
+    let png = base64::engine::general_purpose::STANDARD
+        .decode(data.as_str().unwrap_or_default())
+        .map_err(|e| failed(format!("browser screenshot: {e}")))?;
+    Ok(image::load_from_memory(&png).map_err(|e| failed(format!("browser screenshot: {e}")))?.to_rgba8())
+}
+
+fn unreachable(page: &Page, e: Failure) -> Failure {
+    let reason = e.message.trim_start_matches("browser ").to_owned();
+    failed(format!("{} could not be opened: {reason}", page.url)).with("url", page.url.clone())
+}
+
 pub fn take(page: &Page) -> Result<Shot, Failure> {
     let path = find_browser(page.browser.clone())?;
-    let (_browser, endpoint) = launch(&path, page.viewport)?;
-    let mut cdp = Cdp::connect(&endpoint)?;
+    let mut shot = match kind_of(&path) {
+        Kind::Chromium => take_chromium(page, &path)?,
+        Kind::Firefox => take_firefox(page, &path)?,
+    };
+    shot.browser = path;
+    Ok(shot)
+}
 
-    let target = cdp.call(None, "Target.createTarget", json!({ "url": "about:blank" }))?;
-    let attached = cdp.call(None, "Target.attachToTarget", json!({ "targetId": target["targetId"], "flatten": true }))?;
-    let session = attached["sessionId"].as_str().ok_or_else(|| failed("DevTools: no page session"))?.to_owned();
+fn take_chromium(page: &Page, path: &Path) -> Result<Shot, Failure> {
+    let profile = new_profile()?;
+    let child = Command::new(path)
+        .arg("--headless=new")
+        .arg("--remote-debugging-port=0")
+        .arg(format!("--user-data-dir={}", profile.display()))
+        .arg(format!("--window-size={},{}", page.viewport.0, page.viewport.1))
+        .args([
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--disable-extensions",
+            "--disable-sync",
+            "--disable-background-networking",
+            "--hide-scrollbars",
+            "--mute-audio",
+            "about:blank",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| not_started(path, e))?;
+    let _browser = Browser { child, profile: profile.clone() };
+    // The browser writes the port it picked, and its endpoint, to this file.
+    let file = profile.join("DevToolsActivePort");
+    let start = Instant::now();
+    let endpoint = loop {
+        if let Ok(text) = std::fs::read_to_string(&file) {
+            let mut lines = text.lines();
+            if let (Some(port), Some(endpoint)) = (lines.next(), lines.next()) {
+                break format!("ws://127.0.0.1:{}{}", port.trim(), endpoint.trim());
+            }
+        }
+        if start.elapsed() > Duration::from_secs(20) {
+            return Err(failed(format!("{} started but did not open its DevTools port", path.display())));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let mut socket = Socket::connect(&endpoint)?;
+
+    let target = socket.cdp(None, "Target.createTarget", json!({ "url": "about:blank" }))?;
+    let attached = socket.cdp(None, "Target.attachToTarget", json!({ "targetId": target["targetId"], "flatten": true }))?;
+    let session = attached["sessionId"].as_str().ok_or_else(|| failed("browser: no page session"))?.to_owned();
     let s = Some(session.as_str());
-    cdp.call(s, "Page.enable", json!({}))?;
-    cdp.call(s, "Page.setLifecycleEventsEnabled", json!({ "enabled": true }))?;
+    socket.cdp(s, "Page.enable", json!({}))?;
+    socket.cdp(s, "Page.setLifecycleEventsEnabled", json!({ "enabled": true }))?;
     let (width, height) = page.viewport;
-    cdp.call(
+    socket.cdp(
         s,
         "Emulation.setDeviceMetricsOverride",
         json!({ "width": width, "height": height, "deviceScaleFactor": page.scale, "mobile": false }),
     )?;
 
-    let navigation = cdp.call(s, "Page.navigate", json!({ "url": page.url }))?;
+    let navigation = socket.cdp(s, "Page.navigate", json!({ "url": page.url })).map_err(|e| unreachable(page, e))?;
     if let Some(error) = navigation["errorText"].as_str().filter(|e| !e.is_empty()) {
-        return Err(failed(format!("{} could not be opened: {error}", page.url)).with("url", page.url.clone()));
+        return Err(unreachable(page, failed(error.to_owned())));
     }
     // Loaded and the network quiet (no requests for half a second), or out of time.
     let loader = navigation["loaderId"].clone();
     let deadline = Instant::now() + LOAD_TIMEOUT;
-    let quiet = cdp.wait_for(deadline, |e| {
-        e["sessionId"].as_str() == s
-            && e["method"] == "Page.lifecycleEvent"
-            && e["params"]["name"] == "networkIdle"
-            && (loader.is_null() || e["params"]["loaderId"] == loader)
-    })?;
+    let quiet = loop {
+        if let Some(i) = socket.events.iter().position(|e| {
+            e["sessionId"].as_str() == s
+                && e["method"] == "Page.lifecycleEvent"
+                && e["params"]["name"] == "networkIdle"
+                && (loader.is_null() || e["params"]["loaderId"] == loader)
+        }) {
+            socket.events.drain(..=i);
+            break true;
+        }
+        if Instant::now() >= deadline {
+            break false;
+        }
+        if let Some(event) = socket.receive()? {
+            socket.events.push(event);
+        }
+    };
     std::thread::sleep(page.wait);
 
-    let height_css = if page.full {
-        cdp.call(s, "Runtime.evaluate", json!({ "expression": SCROLL_THROUGH, "awaitPromise": true }))?;
-        let metrics = cdp.call(s, "Page.getLayoutMetrics", json!({}))?;
-        let content = &metrics["cssContentSize"];
-        content["height"].as_f64().unwrap_or(height as f64).ceil().max(height as f64)
+    let evaluate = |socket: &mut Socket, expression: &str| {
+        socket.cdp(s, "Runtime.evaluate", json!({ "expression": expression, "awaitPromise": true, "returnByValue": true }))
+    };
+    let content = if page.full {
+        evaluate(&mut socket, SCROLL_THROUGH)?;
+        let metrics = socket.cdp(s, "Page.getLayoutMetrics", json!({}))?;
+        metrics["cssContentSize"]["height"].as_f64().unwrap_or(height as f64)
     } else {
         height as f64
     };
-    let tallest = (MAX_HEIGHT / page.scale).floor();
-    let truncated = height_css > tallest;
-    let clip_height = height_css.min(tallest);
-
-    let shot = cdp.call(
+    let (clip, truncated) = clip_height(page, content);
+    let shot = socket.cdp(
         s,
         "Page.captureScreenshot",
         json!({
             "format": "png",
             "captureBeyondViewport": page.full,
-            "clip": { "x": 0, "y": 0, "width": width, "height": clip_height, "scale": 1 },
+            "clip": { "x": 0, "y": 0, "width": width, "height": clip, "scale": 1 },
         }),
     )?;
-    let png = base64::engine::general_purpose::STANDARD
-        .decode(shot["data"].as_str().unwrap_or_default())
-        .map_err(|e| failed(format!("DevTools screenshot: {e}")))?;
-    let image = image::load_from_memory(&png).map_err(|e| failed(format!("DevTools screenshot: {e}")))?.to_rgba8();
-
-    let about = cdp.call(
-        s,
-        "Runtime.evaluate",
-        json!({ "expression": "[document.title, location.href]", "returnByValue": true }),
-    )?;
+    let image = decode(&shot["data"])?;
+    let about = evaluate(&mut socket, "[document.title, location.href]")?;
     let about = &about["result"]["value"];
-    let _ = cdp.call(None, "Browser.close", json!({}));
+    let _ = socket.cdp(None, "Browser.close", json!({}));
     Ok(Shot {
         image,
         title: about[0].as_str().unwrap_or_default().to_owned(),
         url: about[1].as_str().unwrap_or(&page.url).to_owned(),
+        browser: PathBuf::new(),
         truncated,
         slow: !quiet,
     })
+}
+
+/// A quiet first run: no welcome pages, update checks or default-browser prompts.
+const FIREFOX_PREFS: &str = r#"user_pref("browser.shell.checkDefaultBrowser", false);
+user_pref("browser.aboutwelcome.enabled", false);
+user_pref("browser.startup.homepage_override.mstone", "ignore");
+user_pref("browser.startup.page", 0);
+user_pref("startup.homepage_welcome_url", "about:blank");
+user_pref("datareporting.policy.dataSubmissionEnabled", false);
+user_pref("toolkit.telemetry.reportingpolicy.firstRun", false);
+user_pref("app.update.disabledForTesting", true);
+user_pref("browser.tabs.warnOnClose", false);
+"#;
+
+fn take_firefox(page: &Page, path: &Path) -> Result<Shot, Failure> {
+    let profile = new_profile()?;
+    std::fs::write(profile.join("user.js"), FIREFOX_PREFS).map_err(|e| Failure::io(format!("{}: {e}", profile.display())))?;
+    let mut child = Command::new(path)
+        .args(["--headless", "--no-remote", "--profile"])
+        .arg(&profile)
+        .args(["--remote-debugging-port", "0"])
+        .arg(format!("--window-size={},{}", page.viewport.0, page.viewport.1))
+        .arg("about:blank")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| not_started(path, e))?;
+    // Firefox says where it listens on stderr: "WebDriver BiDi listening on ws://127.0.0.1:PORT".
+    let stderr = child.stderr.take();
+    let _browser = Browser { child, profile };
+    let (tx, rx) = std::sync::mpsc::channel();
+    if let Some(stderr) = stderr {
+        std::thread::spawn(move || {
+            // Read to the end, so the browser never blocks on a full pipe.
+            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                if let Some(at) = line.find("WebDriver BiDi listening on ") {
+                    let _ = tx.send(line[at + "WebDriver BiDi listening on ".len()..].trim().to_owned());
+                }
+            }
+        });
+    }
+    let endpoint = rx
+        .recv_timeout(Duration::from_secs(30))
+        .map_err(|_| failed(format!("{} started but did not open its WebDriver BiDi port", path.display())))?;
+    let mut socket = Socket::connect(&format!("{}/session", endpoint.trim_end_matches('/')))?;
+    socket.bidi("session.new", json!({ "capabilities": {} }))?;
+
+    let tree = socket.bidi("browsingContext.getTree", json!({}))?;
+    let context = tree["contexts"][0]["context"].clone();
+    if context.is_null() {
+        return Err(failed("browser: no page to load into"));
+    }
+    let (width, height) = page.viewport;
+    socket.bidi(
+        "browsingContext.setViewport",
+        json!({ "context": context, "viewport": { "width": width, "height": height }, "devicePixelRatio": page.scale }),
+    )?;
+    socket.bidi(
+        "session.subscribe",
+        json!({ "events": ["network.beforeRequestSent", "network.responseCompleted", "network.fetchError"] }),
+    )?;
+    socket
+        .bidi("browsingContext.navigate", json!({ "context": context, "url": page.url, "wait": "complete" }))
+        .map_err(|e| unreachable(page, e))?;
+
+    // Loaded; now the network quiet: no request open for half a second, or out of time.
+    let deadline = Instant::now() + LOAD_TIMEOUT;
+    let mut open: HashSet<String> = HashSet::new();
+    let mut last = Instant::now();
+    let track = |event: &Value, open: &mut HashSet<String>| {
+        let id = event["params"]["request"]["request"].as_str().unwrap_or_default().to_owned();
+        match event["method"].as_str() {
+            Some("network.beforeRequestSent") => open.insert(id),
+            Some("network.responseCompleted" | "network.fetchError") => open.remove(&id),
+            _ => return false,
+        };
+        true
+    };
+    for event in std::mem::take(&mut socket.events) {
+        track(&event, &mut open);
+    }
+    let quiet = loop {
+        if open.is_empty() && last.elapsed() >= QUIET {
+            break true;
+        }
+        if Instant::now() >= deadline {
+            break false;
+        }
+        if let Some(event) = socket.receive()? {
+            if track(&event, &mut open) {
+                last = Instant::now();
+            }
+        }
+    };
+    socket.bidi("session.unsubscribe", json!({ "events": ["network"] })).ok();
+    std::thread::sleep(page.wait);
+
+    let mut evaluate = |expression: &str| -> Result<Value, Failure> {
+        let result = socket.bidi(
+            "script.evaluate",
+            json!({ "expression": expression, "target": { "context": context }, "awaitPromise": true }),
+        )?;
+        if result["type"] == "exception" {
+            let text = result["exceptionDetails"]["text"].as_str().unwrap_or("script error");
+            return Err(failed(format!("browser script: {text}")));
+        }
+        Ok(result["result"].clone())
+    };
+    evaluate(HIDE_SCROLLBARS)?;
+    let content = if page.full {
+        evaluate(SCROLL_THROUGH)?;
+        evaluate(PAGE_HEIGHT)?["value"].as_f64().unwrap_or(height as f64)
+    } else {
+        height as f64
+    };
+    let about = evaluate("[document.title, location.href]")?;
+    let text = |i: usize| about["value"][i]["value"].as_str().map(str::to_owned);
+    let (title, url) = (text(0).unwrap_or_default(), text(1).unwrap_or_else(|| page.url.clone()));
+
+    let (clip, truncated) = clip_height(page, content);
+    let shot = socket.bidi(
+        "browsingContext.captureScreenshot",
+        json!({
+            "context": context,
+            "origin": if page.full { "document" } else { "viewport" },
+            "format": { "type": "image/png" },
+            "clip": { "type": "box", "x": 0, "y": 0, "width": width, "height": clip },
+        }),
+    )?;
+    let image = decode(&shot["data"])?;
+    let _ = socket.bidi("browser.close", json!({}));
+    Ok(Shot { image, title, url, browser: PathBuf::new(), truncated, slow: !quiet })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn firefox_and_its_forks_are_driven_over_bidi() {
+        assert_eq!(kind_of(Path::new(r"C:\Program Files\Mozilla Firefox\firefox.exe")), Kind::Firefox);
+        assert_eq!(kind_of(Path::new("/usr/bin/librewolf")), Kind::Firefox);
+        assert_eq!(kind_of(Path::new(r"C:\Program Files\imput\Helium\Application\chrome.exe")), Kind::Chromium);
+        assert_eq!(kind_of(Path::new("/usr/bin/microsoft-edge")), Kind::Chromium);
+    }
 }

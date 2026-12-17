@@ -227,7 +227,7 @@ enum Command {
         /// A monitor by index (see `windows`). Default: the primary monitor.
         #[arg(long)]
         monitor: Option<usize>,
-        /// A web page (http, https or file URL), loaded in a headless Edge or Chrome and taken whole.
+        /// A web page (http, https or file URL), loaded in a headless browser (Firefox or Chromium) and taken whole.
         #[arg(long)]
         url: Option<String>,
         /// Browser window for --url, in CSS pixels.
@@ -242,7 +242,7 @@ enum Command {
         /// Extra milliseconds to wait after the page loads (fonts, animations).
         #[arg(long, value_name = "MS", default_value_t = 500, requires = "url")]
         wait: u64,
-        /// Edge or Chrome to use for --url. Default: the installed one.
+        /// Browser for --url (Firefox, Edge, Chrome...). Default: the default browser, else an installed one.
         #[arg(long, env = "EDITSTUDIO_BROWSER", requires = "url")]
         browser: Option<PathBuf>,
         /// Keep only this part of the capture: X,Y,W,H.
