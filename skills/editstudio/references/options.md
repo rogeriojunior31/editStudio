@@ -7,7 +7,7 @@ compares them side by side and picks one. Your working tree stays as it was
 until they have picked: you apply only the chosen option, once.
 
 The person's disk stays clean: every worktree and branch you make here is
-removed as soon as its option is decided (step 5).
+removed as soon as the choice is made (step 4).
 
 ## 1. Build each option in a worktree
 
@@ -24,7 +24,9 @@ it in first with `git diff HEAD | git -C .editstudio/worktrees/<option-id> apply
 (plus any new files it needs).
 
 - Change only what the options are about; everything else stays identical, so
-  the person compares the decision and nothing else.
+  the person compares the decision and nothing else. Keep each file's line
+  endings as they are (an editor or script that rewrites LF as CRLF turns the
+  whole file into a diff).
 - Dependencies: link the main checkout's (`node_modules`, a virtualenv) into the
   worktree instead of installing them again.
 - Run each option on its own: a dev server per worktree on its own port, or
@@ -34,7 +36,9 @@ Done when every option runs and shows the change.
 
 ## 2. One review with every option
 
-Name the decision with `--choice`; every page of `new` is then an option of it:
+One page per option, the one where the decision shows best (site chrome like a
+header: the home page). Name the decision with `--choice`; every page of `new`
+is then an option of it:
 
 ```sh
 editstudio new .editstudio/<review-name> --title "<title>" --choice "Header layout" \
@@ -62,32 +66,37 @@ id too.
   options from them (back to step 1) or ask the person.
 - An option in `removedPages`: the person dropped it.
 
-## 4. Apply the chosen option
+## 4. Apply the chosen option, then remove every worktree
 
-In the chosen worktree, stage everything and carry the diff over to the main
-working tree, uncommitted like any change under review:
+In this order, as soon as the feedback is read:
 
-```sh
-git -C .editstudio/worktrees/<chosen-id> add -A
-git -C .editstudio/worktrees/<chosen-id> diff --cached HEAD | git apply
-```
+1. Carry the chosen option's diff over to the main working tree, uncommitted
+   like any change under review:
 
-Then make the items on the chosen option (references/fixing.md). In the
-project, the options give way to the real page: `editstudio remove <project>
-<option-id>` for each option, and `add` the page from the main app. The next
-round (step 8) shows the result.
+   ```sh
+   git -C .editstudio/worktrees/<chosen-id> add -A
+   git -C .editstudio/worktrees/<chosen-id> diff --cached HEAD | git apply
+   ```
 
-## 5. Remove the worktrees at once
+2. Remove **every** option's worktree and branch, the chosen one included (its
+   change now lives in the main tree), and stop the dev servers you started for
+   them:
 
-As soon as the feedback is read, for every option that lost or was dropped,
-and for the chosen one right after its diff is applied:
+   ```sh
+   git worktree remove --force .editstudio/worktrees/<option-id>
+   git branch -D editstudio/<option-id>
+   ```
 
-```sh
-git worktree remove --force .editstudio/worktrees/<option-id>
-git branch -D editstudio/<option-id>
-```
+   Done when `git worktree list` shows no `.editstudio/worktrees/` entry and
+   `git branch --list "editstudio/*"` is empty.
 
-Stop the dev servers you started for them. Done when `git worktree list` shows
-no `.editstudio/worktrees/` entry and `git branch --list "editstudio/*"` is
-empty. A cancelled round keeps the worktrees for the next try: say so, and
-remove them when the person drops the idea.
+3. Make the items on the chosen option in the main tree (references/fixing.md).
+
+4. Swap the options for the real pages in the project: `add` the pages the
+   decision shows on, from the main app, **first** (a project keeps at least
+   one page), then `editstudio remove <project> <option-id>` for each option.
+   The next round (SKILL.md step 8) shows the result.
+
+A cancelled round keeps the worktrees for the next try: say so, and remove them
+when the person drops the idea. With `chosen` null and new options to build,
+remove the old ones first.

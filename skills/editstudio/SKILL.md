@@ -73,7 +73,8 @@ Then go to step 6.
    `editstudio review .editstudio/<review-name> --output .editstudio/<review-name>-round-<N>`
    with a new `--output` every round (N = 1, 2, ...), **in the background** when
    your shell wakes you when it exits (Claude Code: `run_in_background`), and
-   end your turn or do other work. Otherwise run it in the foreground with your
+   end your turn or do other work. When ending your turn would end your work
+   (you run as a subagent or a one-shot task), or otherwise, run it in the foreground with your
    longest tool timeout and, each time that runs out,
    `editstudio wait .editstudio/<review-name>`. Done when the response has
    `"status": "submitted"`, or an error (references/troubleshooting.md).
