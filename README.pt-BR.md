@@ -146,7 +146,15 @@ As coordenadas são pixels da imagem da página; páginas web também levam a UR
 
 Windows 10 ou 11.
 
-**Instalador (recomendado).** Baixe `editStudio-<versão>-windows-x64-setup.exe` em [Releases](../../releases/latest) e execute. Não precisa de administrador. Ele instala o app de revisão e o comando `editstudio` para o seu usuário, coloca o comando no PATH, instala a skill do Claude Code e adiciona o editStudio ao menu Iniciar. Para desinstalar, vá em *Configurações → Aplicativos*, o que desfaz tudo isso. Depois, num terminal novo: `editstudio doctor`.
+**Uma linha no PowerShell (recomendado).**
+
+```powershell
+irm https://github.com/rogeriojunior31/editStudio/releases/latest/download/install.ps1 | iex
+```
+
+Ela baixa o instalador mais recente, confere o SHA-256 e instala sem perguntas, como descrito abaixo; o `editstudio` já funciona naquele terminal. Para escolher versão ou pasta, defina antes `$env:EDITSTUDIO_VERSION` ou `$env:EDITSTUDIO_DIR`. Como todo script baixado da web, dá para [ler antes](scripts/get.ps1).
+
+**Instalador.** Baixe `editStudio-<versão>-windows-x64-setup.exe` em [Releases](../../releases/latest) e execute. Não precisa de administrador. Ele instala o app de revisão e o comando `editstudio` para o seu usuário, coloca o comando no PATH, instala a skill do Claude Code e adiciona o editStudio ao menu Iniciar. Para desinstalar, vá em *Configurações → Aplicativos*, o que desfaz tudo isso. Depois, num terminal novo: `editstudio doctor`.
 
 Os executáveis ainda não são assinados, então o SmartScreen do Windows pode avisar na primeira vez (*Mais informações → Executar assim mesmo*). O arquivo `.sha256` ao lado de cada download serve para conferir.
 

@@ -42,6 +42,8 @@ $setup = Get-ChildItem "$repo\target\release\bundle\nsis\*_${version}_x64-setup.
 if (-not $setup) { throw "the installer was not built" }
 Copy-Item $setup.FullName "$Out\$name-setup.exe" -Force
 Write-Sha256 "$Out\$name-setup.exe"
+# The one-line installer (irm .../releases/latest/download/install.ps1 | iex).
+Copy-Item "$repo\scripts\get.ps1" "$Out\install.ps1" -Force
 
 $stage = Join-Path $Out $name
 if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }

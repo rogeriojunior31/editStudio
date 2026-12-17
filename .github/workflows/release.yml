@@ -33,7 +33,7 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create $env:GITHUB_REF_NAME (Get-ChildItem dist/*.exe, dist/*.zip, dist/*.sha256) --title "editStudio $env:GITHUB_REF_NAME" --generate-notes
+        run: gh release create $env:GITHUB_REF_NAME (Get-ChildItem dist/*.exe, dist/*.zip, dist/*.sha256, dist/install.ps1) --title "editStudio $env:GITHUB_REF_NAME" --generate-notes
       # crates.io: `cargo install editstudio editstudio-app`. Runs only when the
       # repository has a CARGO_REGISTRY_TOKEN secret (a crates.io API token).
       - name: Publish the crates

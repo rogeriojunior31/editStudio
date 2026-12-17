@@ -146,7 +146,15 @@ Coordinates are pixels of the page image; web pages also carry their URL and the
 
 Windows 10 or 11.
 
-**Installer (recommended).** Download `editStudio-<version>-windows-x64-setup.exe` from [Releases](../../releases/latest) and run it. No admin rights needed. It installs the review app and the `editstudio` command for your user, puts the command on your PATH, installs the Claude Code skill and adds editStudio to the Start menu. Uninstall it from *Settings → Apps*, which undoes all of that. Then, in a new terminal: `editstudio doctor`.
+**One line in PowerShell (recommended).**
+
+```powershell
+irm https://github.com/rogeriojunior31/editStudio/releases/latest/download/install.ps1 | iex
+```
+
+It downloads the latest installer, checks its SHA-256 and installs it silently, as below; `editstudio` works in that terminal right away. To pick a version or folder, set `$env:EDITSTUDIO_VERSION` or `$env:EDITSTUDIO_DIR` first. Like any script piped from the web, you can [read it first](scripts/get.ps1).
+
+**Installer.** Download `editStudio-<version>-windows-x64-setup.exe` from [Releases](../../releases/latest) and run it. No admin rights needed. It installs the review app and the `editstudio` command for your user, puts the command on your PATH, installs the Claude Code skill and adds editStudio to the Start menu. Uninstall it from *Settings → Apps*, which undoes all of that. Then, in a new terminal: `editstudio doctor`.
 
 The executables are not signed yet, so Windows SmartScreen may warn before the first run (*More info → Run anyway*). The `.sha256` file beside each download lets you check it.
 
