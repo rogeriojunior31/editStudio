@@ -1067,6 +1067,7 @@ dependencies = [
  "base64 0.23.1",
  "clap",
  "editstudio-core",
+ "editstudio-ocr",
  "image",
  "serde_json",
  "tungstenite",
@@ -1082,6 +1083,14 @@ dependencies = [
  "serde",
  "serde_json",
  "uuid",
+]
+
+[[package]]
+name = "editstudio-ocr"
+version = "0.1.0"
+dependencies = [
+ "image",
+ "windows",
 ]
 
 [[package]]

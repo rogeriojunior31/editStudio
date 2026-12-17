@@ -8,7 +8,7 @@ use editstudio_cli::notes::{self, Destination, Ownership, Source, Spot};
 use editstudio_cli::out::{Failure, Outcome};
 use editstudio_core::layout::LayoutState;
 use editstudio_core::project::{load_project, save_project, ProjectError, PROJECT_FILE};
-use editstudio_core::session::{cancel_session, read_session, submit_review, waited_on, SessionError, SessionStatus};
+use editstudio_core::session::{cancel_session, read_session, submit_review_with, waited_on, SessionError, SessionStatus};
 use editstudio_core::{layout::render_layout, Note, Page, Point, Rect, Review};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -404,7 +404,7 @@ fn session_failure(e: SessionError) -> Value {
 fn finish(state: State<AppState>) -> Reply {
     let mut guard = state.open.lock().unwrap();
     let open = guard.as_mut().ok_or_else(none_open)?;
-    match submit_review(&open.dir, &open.review) {
+    match editstudio_cli::rounds::with_text_reader(|read| submit_review_with(&open.dir, &open.review, read)) {
         Ok((session, revision)) => {
             open.review.revision = revision;
             Ok(json!({ "output": session.output, "project": view(open) }))

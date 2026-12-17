@@ -9,7 +9,7 @@
 //!
 //! The agent waits for the status to leave `open`. See `docs/UI-PROTOCOL.md`.
 
-use crate::feedback::{export_review, ExportError};
+use crate::feedback::{export_review_with, ExportError, ReadText};
 use crate::note::{timestamp, unique_id};
 use crate::fsutil::{write_atomic, ProjectLock};
 use crate::project::{load_project, save_locked, ProjectError};
@@ -188,7 +188,13 @@ pub fn start_session(project: &Path, output: &Path) -> Result<Session, SessionEr
 ///
 /// Returns the session and the project's new revision.
 pub fn submit_review(project: &Path, review: &Review) -> Result<(Session, u64), SessionError> {
-    let bundle = export_review(review).map_err(SessionError::NotExportable)?;
+    submit_review_with(project, review, None)
+}
+
+/// [`submit_review`], with the text in each marked area read by `read`
+/// (see [`crate::feedback::export_review_with`]).
+pub fn submit_review_with(project: &Path, review: &Review, read: Option<ReadText>) -> Result<(Session, u64), SessionError> {
+    let bundle = export_review_with(review, read).map_err(SessionError::NotExportable)?;
     let _lock = ProjectLock::acquire(project)?;
     let session = open_session(project)?;
     if session.output.exists() {
@@ -200,9 +206,9 @@ pub fn submit_review(project: &Path, review: &Review) -> Result<(Session, u64), 
 }
 
 /// Like [`submit_review`] for the project as saved on disk.
-pub fn submit_session(project: &Path) -> Result<Session, SessionError> {
+pub fn submit_session(project: &Path, read: Option<ReadText>) -> Result<Session, SessionError> {
     let review = load_project(project)?;
-    submit_review(project, &review).map(|(session, _)| session)
+    submit_review_with(project, &review, read).map(|(session, _)| session)
 }
 
 pub fn cancel_session(project: &Path) -> Result<Session, SessionError> {

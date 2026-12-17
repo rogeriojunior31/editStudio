@@ -69,7 +69,8 @@ Handed a feedback bundle directly? Go to step 5.
 
 5. **Read** `feedback.json` (the `feedback` path) and, per page, look at
    `images.annotated` first: the screenshot with every item drawn and numbered
-   as the person saw it. Then look at each item's `crop` close-up.
+   as the person saw it. Then look at each item's `crop` close-up; an item's
+   `screenText` (OCR, may have typos) helps find the element in the source.
    - `n` is the number on screen; refer to items by it.
    - Coordinates are pixels of `images.result` when present, else
      `images.original`. With `pixelRatio`, divide by it for CSS/logical pixels.

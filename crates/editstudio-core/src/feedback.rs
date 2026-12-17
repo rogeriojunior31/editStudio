@@ -288,6 +288,35 @@ fn page_items(page: &Page) -> Vec<Value> {
     items
 }
 
+/// Adds `screenText` to items that mark an area: what `read` finds there, on the
+/// page as the item's coordinates see it (a move's `from` on the page before it).
+fn read_texts(items: &mut [Value], seen: &image::RgbaImage, before: &image::RgbaImage, read: ReadText) {
+    for item in items.iter_mut() {
+        let Some(object) = item.as_object_mut() else { continue };
+        let (image, rect) = match object.get("kind").and_then(Value::as_str) {
+            Some("region" | "stroke") => (seen, object.get("rect")),
+            Some("move") => (before, object.get("from")),
+            _ => (seen, None),
+        };
+        let text = rect.and_then(|r| {
+            let n = |k: &str| r[k].as_f64().unwrap_or(0.0).max(0.0);
+            let (x, y) = (n("x").floor() as u32, n("y").floor() as u32);
+            if x >= image.width() || y >= image.height() {
+                return None;
+            }
+            let w = (n("w").ceil() as u32).min(image.width() - x);
+            let h = (n("h").ceil() as u32).min(image.height() - y);
+            read(&image::imageops::crop_imm(image, x, y, w, h).to_image())
+        });
+        if let Some(text) = text {
+            object.insert("screenText".into(), json!(text));
+        }
+        if let Some(Value::Array(children)) = object.get_mut("items") {
+            read_texts(children, seen, before, read);
+        }
+    }
+}
+
 fn animation_json(animation: &crate::animation::Animation) -> Value {
     json!({
         "clips": animation.clips.iter().map(|c| json!({
@@ -329,9 +358,18 @@ fn png(image: &image::RgbaImage) -> Vec<u8> {
     bytes
 }
 
+/// Reads the text in an image (see `editstudio-ocr`); None when there is none.
+pub type ReadText<'a> = &'a dyn Fn(&image::RgbaImage) -> Option<String>;
+
 /// Builds the feedback bundle for a review. Pages without feedback are listed
 /// in `unchangedPages` only, without images.
 pub fn export_review(review: &Review) -> Result<FeedbackBundle, ExportError> {
+    export_review_with(review, None)
+}
+
+/// [`export_review`], and with `read` each item that marks an area (region,
+/// drawing, move) also carries the text found in it, as `screenText`.
+pub fn export_review_with(review: &Review, read: Option<ReadText>) -> Result<FeedbackBundle, ExportError> {
     let issues = validate_review(review);
     if !issues.is_empty() {
         return Err(ExportError(issues));
@@ -370,6 +408,10 @@ pub fn export_review(review: &Review) -> Result<FeedbackBundle, ExportError> {
         crate::markup::close_ups(&seen, &mut items, &format!("{base}/items"), &mut crops);
         for (path, image) in crops {
             files.insert(path, png(&image));
+        }
+        if let Some(read) = read {
+            let before = crate::markup::flatten(&page.image);
+            read_texts(&mut items, &seen, &before, read);
         }
         let mut entry = Map::new();
         entry.insert("id".into(), json!(page.id));

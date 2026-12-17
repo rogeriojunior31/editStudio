@@ -2,7 +2,7 @@
 //! export, submit, cancel, open, doctor.
 
 use crate::out::{absolute, must_not_exist, not_exportable, Failure, Outcome};
-use editstudio_core::feedback::export_review;
+use editstudio_core::feedback::export_review_with;
 use editstudio_core::project::{load_project, save_project, PROJECT_FILE};
 use editstudio_core::session::{heartbeat, read_waiter, waited_on};
 use editstudio_core::review::{valid_page_id, MAX_PAGES};
@@ -604,17 +604,24 @@ pub fn open(project: &Path, ui: Option<PathBuf>) -> Outcome {
     Ok(json!({ "project": project, "ui": ui }))
 }
 
+/// Runs `f` with the system's OCR as a text reader for feedback, when there is one.
+pub fn with_text_reader<T>(f: impl FnOnce(Option<editstudio_core::feedback::ReadText>) -> T) -> T {
+    let reader = editstudio_ocr::Reader::new();
+    let read = reader.as_ref().map(|r| move |image: &image::RgbaImage| r.read(image));
+    f(read.as_ref().map(|r| r as editstudio_core::feedback::ReadText))
+}
+
 pub fn export(project: &Path, output: &Path) -> Outcome {
     must_not_exist(output)?;
     let review = load_project(project)?;
-    let bundle = export_review(&review).map_err(not_exportable)?;
+    let bundle = with_text_reader(|read| export_review_with(&review, read)).map_err(not_exportable)?;
     bundle.write_to(output).map_err(|e| Failure::io(e.to_string()))?;
     let output = absolute(output)?;
     Ok(json!({ "feedback": output.join("feedback.json"), "output": output, "files": bundle.files.len() + 1 }))
 }
 
 pub fn submit(project: &Path) -> Outcome {
-    let session = submit_session(project)?;
+    let session = with_text_reader(|read| submit_session(project, read))?;
     submitted(&session)
 }
 

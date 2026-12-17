@@ -239,3 +239,23 @@ fn bundles_carry_an_annotated_page_and_close_ups() {
         }
     }
 }
+
+#[test]
+fn marked_areas_carry_the_text_read_in_them() {
+    let mut home = page("home");
+    home.notes = vec![
+        Note::rect(Rect::new(10, 20, 30, 40), "Bolder"),
+        Note::point(Point::new(12, 34), "Wrong icon"),
+        Note::rect(Rect::new(150, 110, 50, 50), "Runs off the page"),
+    ];
+    let review = Review { title: "t".into(), pages: vec![home], ..Default::default() };
+    // The reader sees exactly the area, cut to the page.
+    let read = |image: &RgbaImage| Some(format!("{}x{}", image.width(), image.height()));
+    let bundle = export_review_with(&review, Some(&read)).unwrap();
+    let items = &bundle.json["pages"][0]["items"];
+    assert_eq!(items[0]["screenText"], "30x40");
+    assert!(items[1].get("screenText").is_none(), "a point marks no area");
+    assert_eq!(items[2]["screenText"], "10x10");
+    // No reader, no text: the default export does not read.
+    assert!(export(&review).json["pages"][0]["items"][0].get("screenText").is_none());
+}

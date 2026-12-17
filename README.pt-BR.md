@@ -104,7 +104,8 @@ Arte de jogo também: uma sprite sheet (com os quadros encontrados sozinhos, ou 
 | --- | --- |
 | **Apps e telas** | `editstudio capture --window "Meu App"` ou `--monitor` para apps desktop; `editstudio windows` lista o que dá para capturar. |
 | **Rodadas, não arquivos** | Um projeto guarda até 64 páginas com as notas. Feche a janela e continue depois com `editstudio open`. |
-| **Local** | Captura, detecção, seleção inteligente e a revisão rodam na sua máquina. Nada é enviado para fora. |
+| **Com o texto junto** | Cada área marcada leva também o texto que está nela, lido offline pelo OCR do próprio Windows, então o agente acha "Churn 2.3%" no código em vez de adivinhar. |
+| **Local** | Captura, detecção, seleção inteligente, leitura de texto e a revisão rodam na sua máquina. Nada é enviado para fora. |
 | **Feito para agentes** | Todo comando imprime um único objeto JSON, com códigos de erro e de saída estáveis; `editstudio doctor` confere a instalação. |
 
 ## O que o agente recebe
@@ -127,7 +128,7 @@ Quando você termina, o agente recebe uma pasta: o `feedback.json` e, para cada 
     "items": [
       { "n": 1, "kind": "region", "rect": { "x": 838, "y": 86, "w": 277, "h": 98 },
         "comment": "Churn going up is bad news: show this delta in red, not green.",
-        "crop": "pages/home-desktop/items/1.png" },
+        "crop": "pages/home-desktop/items/1.png", "screenText": "Churn\n2.3%\n+0.4%" },
       { "n": 6, "kind": "move", "from": { "x": 1077, "y": 27, "w": 126, "h": 36 }, "to": { "x": 380, "y": 30, "w": 126, "h": 36 },
         "comment": "Move the date filter next to the title." }
     ]
