@@ -8,9 +8,15 @@ use crate::out::{Failure, Outcome};
 use serde_json::json;
 use std::path::{Path, PathBuf};
 
-/// The skill shipped with this build: a copy of skills/editstudio/SKILL.md
-/// inside the crate, so it is in the published package too.
-pub(crate) const SKILL: &str = include_str!("../skill/SKILL.md");
+/// The skill shipped with this build: a copy of skills/editstudio inside the
+/// crate, so it is in the published package too. SKILL.md first.
+pub(crate) const SKILL_FILES: &[(&str, &str)] = &[
+    ("SKILL.md", include_str!("../skill/SKILL.md")),
+    ("references/capture.md", include_str!("../skill/references/capture.md")),
+    ("references/feedback.md", include_str!("../skill/references/feedback.md")),
+    ("references/fixing.md", include_str!("../skill/references/fixing.md")),
+    ("references/troubleshooting.md", include_str!("../skill/references/troubleshooting.md")),
+];
 
 pub fn setup(remove: bool, path: bool, skill: bool, mcp: bool) -> Outcome {
     let exe = std::env::current_exe().map_err(|e| Failure::io(e.to_string()))?;
@@ -49,7 +55,7 @@ fn skill_dir() -> Option<PathBuf> {
 }
 
 /// Beside the skill: a fingerprint of the text setup wrote, so a later setup
-/// can tell its own (unchanged) file from one the person edited.
+/// can tell its own (unchanged) files from ones the person edited.
 const MARK: &str = ".editstudio-installed";
 
 /// FNV-1a: stable across builds, unlike std's hasher.
@@ -58,31 +64,58 @@ fn fingerprint(text: &str) -> String {
     format!("{hash:016x}")
 }
 
+/// The skill's files as one text: SKILL.md, then each other file present. A
+/// SKILL.md alone is its own text, so marks from single-file installs still match.
+fn joined(files: impl Iterator<Item = (&'static str, String)>) -> String {
+    files.fold(String::new(), |mut all, (name, text)| {
+        if name != "SKILL.md" {
+            all.push_str(&format!("\0{name}\0"));
+        }
+        all.push_str(&text);
+        all
+    })
+}
+
+fn shipped() -> String {
+    joined(SKILL_FILES.iter().map(|(name, text)| (*name, (*text).to_owned())))
+}
+
+/// What is installed in `dir`, or None without a SKILL.md.
+fn installed(dir: &Path) -> Option<String> {
+    std::fs::read_to_string(dir.join("SKILL.md")).ok()?;
+    Some(joined(SKILL_FILES.iter().filter_map(|(name, _)| Some((*name, std::fs::read_to_string(dir.join(name)).ok()?)))))
+}
+
 /// Unchanged since setup wrote it (or identical to this build's), so it is ours to replace or remove.
 fn untouched(dir: &Path, text: &str) -> bool {
-    text == SKILL || std::fs::read_to_string(dir.join(MARK)).is_ok_and(|m| m.trim() == fingerprint(text))
+    text == shipped() || std::fs::read_to_string(dir.join(MARK)).is_ok_and(|m| m.trim() == fingerprint(text))
 }
 
 /// The skill was written by hand when it differs and no mark says setup wrote it.
 pub(crate) fn skill_state(dir: &Path) -> &'static str {
-    match std::fs::read_to_string(dir.join("SKILL.md")) {
-        Err(_) => "absent",
-        Ok(text) if text == SKILL => "current",
-        Ok(text) if untouched(dir, &text) || !dir.join(MARK).exists() => "outdated",
-        Ok(_) => "edited",
+    match installed(dir) {
+        None => "absent",
+        Some(text) if text == shipped() => "current",
+        Some(text) if untouched(dir, &text) || !dir.join(MARK).exists() => "outdated",
+        Some(_) => "edited",
     }
 }
 
 fn install_skill(dir: &Path) -> Result<&'static str, Failure> {
     let state = skill_state(dir);
+    let io = |e: std::io::Error| Failure::io(format!("{}: {e}", dir.display()));
     match state {
         "current" => {}
         "edited" => return Ok("kept: it was edited"),
-        _ => std::fs::create_dir_all(dir)
-            .and_then(|()| std::fs::write(dir.join("SKILL.md"), SKILL))
-            .map_err(|e| Failure::io(format!("{}: {e}", dir.display())))?,
+        _ => {
+            for (name, text) in SKILL_FILES {
+                let file = dir.join(name);
+                std::fs::create_dir_all(file.parent().unwrap_or(dir)).map_err(io)?;
+                std::fs::write(file, text).map_err(io)?;
+            }
+        }
     }
-    std::fs::write(dir.join(MARK), fingerprint(SKILL)).map_err(|e| Failure::io(format!("{}: {e}", dir.display())))?;
+    std::fs::write(dir.join(MARK), fingerprint(&shipped())).map_err(io)?;
     Ok(match state {
         "current" => "current",
         "outdated" => "updated",
@@ -93,8 +126,7 @@ fn install_skill(dir: &Path) -> Result<&'static str, Failure> {
 /// Removes the skill, unless another editStudio install still uses it (Cargo,
 /// Scoop and the installer can sit side by side) or the person edited it.
 fn remove_skill(dir: &Path, own: &Path) -> Result<&'static str, Failure> {
-    let file = dir.join("SKILL.md");
-    let Ok(text) = std::fs::read_to_string(&file) else {
+    let Some(text) = installed(dir) else {
         return Ok("absent");
     };
     if other_install(own) {
@@ -103,9 +135,15 @@ fn remove_skill(dir: &Path, own: &Path) -> Result<&'static str, Failure> {
     if !untouched(dir, &text) {
         return Ok("kept: it was edited");
     }
-    std::fs::remove_file(&file).map_err(|e| Failure::io(format!("{}: {e}", file.display())))?;
+    for (name, _) in SKILL_FILES.iter().rev() {
+        let file = dir.join(name);
+        if file.exists() {
+            std::fs::remove_file(&file).map_err(|e| Failure::io(format!("{}: {e}", file.display())))?;
+        }
+    }
     let _ = std::fs::remove_file(dir.join(MARK));
-    // The folder goes too, unless the person put something else in it.
+    // The folders go too, unless the person put something else in them.
+    let _ = std::fs::remove_dir(dir.join("references"));
     let _ = std::fs::remove_dir(dir);
     Ok("removed")
 }
@@ -230,9 +268,23 @@ mod tests {
 
     #[test]
     fn the_embedded_skill_is_the_repository_skill() {
-        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../skills/editstudio/SKILL.md");
-        if let Ok(skill) = std::fs::read_to_string(repo) {
-            assert!(skill == SKILL, "copy skills/editstudio/SKILL.md to crates/editstudio-cli/skill/SKILL.md");
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../skills/editstudio");
+        if !repo.is_dir() {
+            return;
+        }
+        for (name, text) in SKILL_FILES {
+            let file = std::fs::read_to_string(repo.join(name)).unwrap_or_default();
+            assert!(&file == text, "copy skills/editstudio/{name} to crates/editstudio-cli/skill/{name}");
+        }
+        // Every file of the repository's skill is shipped.
+        let mut found = Vec::new();
+        for dir in [repo.clone(), repo.join("references")] {
+            for entry in std::fs::read_dir(dir).unwrap().flatten().filter(|e| e.path().is_file()) {
+                found.push(entry.path().strip_prefix(&repo).unwrap().to_string_lossy().replace('\\', "/"));
+            }
+        }
+        for name in found {
+            assert!(SKILL_FILES.iter().any(|(n, _)| *n == name), "add {name} to SKILL_FILES");
         }
     }
 
@@ -247,22 +299,35 @@ mod tests {
         let dir = temp("skill");
         let own = Path::new(r"Z:\nowhere");
         assert_eq!(install_skill(&dir).unwrap(), "installed");
+        assert!(dir.join("references/fixing.md").is_file());
         assert_eq!(install_skill(&dir).unwrap(), "current");
         // An older version that setup wrote is replaced.
         std::fs::write(dir.join("SKILL.md"), "old skill").unwrap();
-        std::fs::write(dir.join(MARK), fingerprint("old skill")).unwrap();
+        std::fs::write(dir.join(MARK), fingerprint(&installed(&dir).unwrap())).unwrap();
         assert_eq!(skill_state(&dir), "outdated");
         assert_eq!(install_skill(&dir).unwrap(), "updated");
         // One the person edited is left alone, by setup and by --remove.
-        std::fs::write(dir.join("SKILL.md"), "my own notes").unwrap();
+        std::fs::write(dir.join("references/fixing.md"), "my own notes").unwrap();
         assert_eq!(skill_state(&dir), "edited");
         assert_eq!(install_skill(&dir).unwrap(), "kept: it was edited");
         if !other_install(own) {
             assert_eq!(remove_skill(&dir, own).unwrap(), "kept: it was edited");
-            std::fs::write(dir.join("SKILL.md"), SKILL).unwrap();
+            std::fs::write(dir.join("references/fixing.md"), SKILL_FILES[3].1).unwrap();
             assert_eq!(remove_skill(&dir, own).unwrap(), "removed");
             assert!(!dir.exists());
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_single_file_install_from_an_older_version_is_updated() {
+        let dir = temp("single");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("SKILL.md"), "the old one-file skill").unwrap();
+        std::fs::write(dir.join(MARK), fingerprint("the old one-file skill")).unwrap();
+        assert_eq!(skill_state(&dir), "outdated");
+        assert_eq!(install_skill(&dir).unwrap(), "updated");
+        assert_eq!(skill_state(&dir), "current");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
