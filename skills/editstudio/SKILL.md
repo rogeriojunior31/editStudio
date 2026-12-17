@@ -23,6 +23,7 @@ Handed a feedback bundle directly? Go to step 5.
    ones named. Web pages: pass the URL itself as the page (`new ... --page <url>`,
    `add <project> <url>`); editStudio loads it whole in a headless browser and
    keeps its URL and title. `--theme light|dark` when the scheme matters;
+   `--devices mobile,tablet,desktop` for a responsive review (a page per device);
    `--do click:<selector>` (or `hover:`, `wait:`, `eval:`) for a state behind an
    interaction, like an open menu or dialog. If a
    page comes out as a sign-in screen, tell the person a window will open for

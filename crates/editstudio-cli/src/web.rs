@@ -40,6 +40,62 @@ pub struct Page {
     pub theme: Theme,
     /// Done on the page, in order, before it is taken.
     pub steps: Vec<Step>,
+    /// A phone or tablet: Chromium also emulates touch and the mobile viewport.
+    pub mobile: bool,
+    /// The device preset it was taken as (`mobile`, `tablet`, `desktop`, `WxH`).
+    pub device: Option<String>,
+}
+
+/// How to take the web pages of one command: the page settings and, for a
+/// responsive review, the devices to take each URL on.
+#[derive(Clone)]
+pub struct Settings {
+    pub page: Page,
+    pub devices: Vec<Device>,
+    /// The scale asked for; without it each device uses its own.
+    pub scale: Option<f64>,
+}
+
+impl Settings {
+    /// `url` on each device, or as `page` says when there are none.
+    pub fn pages_for(&self, url: &str) -> Vec<Page> {
+        let page = self.page.at(url.trim());
+        if self.devices.is_empty() {
+            return vec![page];
+        }
+        self.devices.iter().map(|d| page.on(d, self.scale)).collect()
+    }
+}
+
+/// A screen to take a page on, for responsive reviews.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Device {
+    pub name: String,
+    pub viewport: (u32, u32),
+    pub scale: f64,
+    pub mobile: bool,
+}
+
+impl Device {
+    /// `mobile` (390x844 at 2x), `tablet` (820x1180 at 2x), `desktop`
+    /// (1440x900), or any `WxH` (at 1x).
+    pub fn parse(text: &str) -> Result<Device, String> {
+        let name = text.trim().to_ascii_lowercase();
+        let preset = |viewport, scale, mobile| Device { name: name.clone(), viewport, scale, mobile };
+        Ok(match name.as_str() {
+            "mobile" | "phone" => preset((390, 844), 2.0, true),
+            "tablet" => preset((820, 1180), 2.0, true),
+            "desktop" => preset((1440, 900), 1.0, false),
+            _ => {
+                let (w, h) = name.split_once('x').ok_or("expected mobile, tablet, desktop or WxH")?;
+                let (w, h): (u32, u32) = (w.parse().map_err(|_| "bad width")?, h.parse().map_err(|_| "bad height")?);
+                if !(200..=4000).contains(&w) || !(200..=4000).contains(&h) {
+                    return Err("a device is between 200x200 and 4000x4000".into());
+                }
+                preset((w, h), 1.0, false)
+            }
+        })
+    }
 }
 
 /// Something done on a page before it is taken: open a menu, hover a button,
@@ -120,6 +176,17 @@ impl Page {
     pub fn at(&self, url: &str) -> Page {
         Page { url: url.to_owned(), ..self.clone() }
     }
+
+    /// These settings on `device`; `scale` overrides the device's own.
+    pub fn on(&self, device: &Device, scale: Option<f64>) -> Page {
+        Page {
+            viewport: device.viewport,
+            scale: scale.unwrap_or(device.scale),
+            mobile: device.mobile,
+            device: Some(device.name.clone()),
+            ..self.clone()
+        }
+    }
 }
 
 /// http, https and file URLs: what `capture --url` and `new`/`add` load as web pages.
@@ -136,6 +203,9 @@ pub fn describe(page: &Page, shot: &Shot) -> Value {
         "fullPage": page.full,
         "browser": shot.browser.display().to_string(),
     });
+    if let Some(device) = &page.device {
+        source["device"] = json!(device);
+    }
     if page.theme != Theme::System {
         source["theme"] = json!(if page.theme == Theme::Dark { "dark" } else { "light" });
     }
@@ -163,6 +233,12 @@ pub fn context(page: &Page, shot: &Shot) -> Value {
     if page.theme != Theme::System {
         context["theme"] = json!(if page.theme == Theme::Dark { "dark" } else { "light" });
     }
+    if let Some(device) = &page.device {
+        context["device"] = json!(device);
+    }
+    if page.mobile {
+        context["mobile"] = json!(true);
+    }
     if !page.steps.is_empty() {
         context["steps"] = json!(page.steps.iter().map(Step::text).collect::<Vec<_>>());
     }
@@ -189,6 +265,8 @@ pub fn again(base: &Page, context: Option<&Value>, scale: f64) -> Option<Page> {
         _ => Theme::System,
     };
     page.scale = scale.clamp(1.0, 4.0);
+    page.mobile = context["mobile"].as_bool().unwrap_or(false);
+    page.device = context["device"].as_str().map(str::to_owned);
     page.steps = context["steps"]
         .as_array()
         .map(|steps| steps.iter().filter_map(|s| Step::parse(s.as_str()?).ok()).collect())
@@ -788,8 +866,11 @@ impl Driver {
         socket.cdp(
             s,
             "Emulation.setDeviceMetricsOverride",
-            json!({ "width": width, "height": height, "deviceScaleFactor": page.scale, "mobile": false }),
+            json!({ "width": width, "height": height, "deviceScaleFactor": page.scale, "mobile": page.mobile }),
         )?;
+        if page.mobile {
+            socket.cdp(s, "Emulation.setTouchEmulationEnabled", json!({ "enabled": true, "maxTouchPoints": 5 }))?;
+        }
         if page.theme != Theme::System {
             let scheme = if page.theme == Theme::Dark { "dark" } else { "light" };
             socket.cdp(

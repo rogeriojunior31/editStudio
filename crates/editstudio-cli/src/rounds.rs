@@ -192,7 +192,8 @@ pub struct Loaded {
     /// From a web page: its URL and title, the browser's pixel ratio, its title.
     context: Option<Value>,
     pixel_ratio: Option<f64>,
-    title: Option<String>,
+    /// The page's own title, when it has one.
+    pub title: Option<String>,
     /// How the web page was taken.
     capture: Option<Value>,
 }
@@ -255,7 +256,7 @@ pub fn new(
     specs: &[String],
     pixel_ratio: Option<f64>,
     sheet: &Sheet,
-    web: &crate::web::Page,
+    web: &crate::web::Settings,
 ) -> Outcome {
     let pixel_ratio = checked_ratio(pixel_ratio)?;
     if project.join(PROJECT_FILE).exists() || project.read_dir().is_ok_and(|mut d| d.next().is_some()) {
@@ -264,30 +265,49 @@ pub fn new(
     if specs.len() > MAX_PAGES {
         return Err(Failure::invalid(format!("at most {MAX_PAGES} pages")));
     }
-    // Ids first, then the images: web pages load a few at a time.
-    let mut planned: Vec<(String, String, Option<String>)> = Vec::new();
+    // Ids first (a URL on several devices is a page each), then the images:
+    // web pages all load in one browser start.
+    struct Plan {
+        id: String,
+        target: String,
+        title: Option<String>,
+        how: crate::web::Page,
+    }
+    let mut planned: Vec<Plan> = Vec::new();
     for spec in specs {
-        let taken: Vec<String> = planned.iter().map(|p| p.0.clone()).collect();
-        let plan = match url_spec(spec) {
+        let taken: Vec<String> = planned.iter().map(|p| p.id.clone()).collect();
+        match url_spec(spec) {
             Some((id, url)) => {
-                let id = id.map_or_else(|| id_from_url(url, &taken), str::to_owned);
-                if taken.contains(&id) {
-                    return Err(Failure::invalid(format!("duplicate page id {id:?}")));
+                let base = id.map_or_else(|| id_from_url(url, &taken), str::to_owned);
+                for how in web.pages_for(url) {
+                    let id = match &how.device {
+                        Some(device) => format!("{base}-{device}"),
+                        None => base.clone(),
+                    };
+                    if taken.contains(&id) || planned.iter().any(|p| p.id == id) {
+                        return Err(Failure::invalid(format!("duplicate page id {id:?}")));
+                    }
+                    planned.push(Plan { id, target: url.to_owned(), title: None, how });
                 }
-                (id, url.to_owned(), None)
             }
             None => {
                 let (id, path, title) = page_spec(spec, &taken)?;
-                (id, path.to_string_lossy().into_owned(), title)
+                planned.push(Plan { id, target: path.to_string_lossy().into_owned(), title, how: web.page.clone() });
             }
-        };
-        planned.push(plan);
+        }
     }
-    let targets: Vec<(String, crate::web::Page)> = planned.iter().map(|p| (p.1.clone(), web.clone())).collect();
+    if planned.len() > MAX_PAGES {
+        return Err(Failure::invalid(format!("at most {MAX_PAGES} pages")));
+    }
+    let targets: Vec<(String, crate::web::Page)> = planned.iter().map(|p| (p.target.clone(), p.how.clone())).collect();
     let mut review = Review { title, ..Default::default() };
     let mut captures = Vec::new();
-    for ((id, _, title), loaded) in planned.into_iter().zip(load_many(&targets, sheet)) {
-        let loaded = loaded?;
+    for (plan, loaded) in planned.into_iter().zip(load_many(&targets, sheet)) {
+        let (id, title) = (plan.id, plan.title);
+        let mut loaded = loaded?;
+        if let Some(device) = &plan.how.device {
+            loaded.title = Some(format!("{} · {device}", loaded.title.take().unwrap_or_else(|| id.clone())));
+        }
         let title = title.or(loaded.title).unwrap_or_else(|| id.clone());
         let mut page = new_page(loaded.image, id, title, loaded.animation);
         page.pixel_ratio = pixel_ratio.or(loaded.pixel_ratio).unwrap_or(1.0);
@@ -306,6 +326,7 @@ pub fn new(
     Ok(out)
 }
 
+#[derive(Clone)]
 pub struct AddArgs {
     pub id: Option<String>,
     pub title: Option<String>,

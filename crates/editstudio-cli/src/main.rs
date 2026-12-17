@@ -89,9 +89,13 @@ struct WebArgs {
     /// Only the first screen of a web page, not the whole page.
     #[arg(long)]
     viewport_only: bool,
-    /// Device pixels per CSS pixel for web pages (1 to 4); 2 is sharp like a HiDPI screen.
-    #[arg(long, default_value_t = 1.0)]
-    scale: f64,
+    /// Device pixels per CSS pixel for web pages (1 to 4; default 1, or the device's); 2 is sharp like a HiDPI screen.
+    #[arg(long)]
+    scale: Option<f64>,
+    /// Take each web page on these screens, one page each (`home-mobile`, `home-desktop`):
+    /// mobile (390x844 at 2x), tablet (820x1180 at 2x), desktop (1440x900) or WxH.
+    #[arg(long, value_name = "DEVICE,...", value_delimiter = ',', value_parser = editstudio_cli::web::Device::parse)]
+    devices: Vec<editstudio_cli::web::Device>,
     /// Color scheme web pages are asked for (prefers-color-scheme).
     #[arg(long, value_enum, default_value = "system")]
     theme: ThemeArg,
@@ -108,13 +112,20 @@ struct WebArgs {
 }
 
 impl WebArgs {
-    /// The settings, checked; `url` is filled in per page.
+    /// The settings, checked.
+    fn settings(self) -> Result<editstudio_cli::web::Settings, Failure> {
+        let (devices, scale) = (self.devices.clone(), self.scale);
+        Ok(editstudio_cli::web::Settings { page: self.page(String::new())?, devices, scale })
+    }
+
+    /// The page settings, checked; `url` is filled in per page.
     fn page(self, url: String) -> Result<editstudio_cli::web::Page, Failure> {
         use editstudio_cli::web::Theme;
         if !url.is_empty() && !editstudio_cli::web::is_url(&url) {
             return Err(Failure::invalid(format!("--url must start with http://, https:// or file:// (got {url:?})")));
         }
-        if !(1.0..=4.0).contains(&self.scale) {
+        let scale = self.scale.unwrap_or(1.0);
+        if !(1.0..=4.0).contains(&scale) {
             return Err(Failure::invalid("--scale must be between 1 and 4"));
         }
         let (w, h) = self.viewport;
@@ -125,10 +136,12 @@ impl WebArgs {
             url,
             viewport: self.viewport,
             full: !self.viewport_only,
-            scale: self.scale,
+            scale,
             wait: std::time::Duration::from_millis(self.wait.min(60_000)),
             browser: self.browser,
             steps: self.steps,
+            mobile: false,
+            device: None,
             theme: match self.theme {
                 ThemeArg::System => Theme::System,
                 ThemeArg::Light => Theme::Light,
@@ -492,6 +505,43 @@ fn change(project: &Path, f: impl FnOnce(&mut Review) -> Outcome) -> Outcome {
     update_project(project, f)
 }
 
+/// `add`: one page, or for a URL on several devices one page each
+/// (`<id>-<device>`), all loaded before the project is locked.
+fn add_pages(
+    project: &Path,
+    target: &str,
+    sheet: &rounds::Sheet,
+    web: &editstudio_cli::web::Settings,
+    args: rounds::AddArgs,
+) -> Outcome {
+    let variants = if editstudio_cli::web::is_url(target) { web.pages_for(target) } else { vec![web.page.clone()] };
+    if let [page] = variants.as_slice() {
+        let loaded = rounds::load(target, sheet, page)?;
+        return change(project, |r| rounds::add(r, target, loaded, args));
+    }
+    let jobs: Vec<(String, editstudio_cli::web::Page)> = variants.iter().map(|p| (target.to_owned(), p.clone())).collect();
+    let loaded = rounds::load_many(&jobs, sheet).into_iter().collect::<Result<Vec<_>, Failure>>()?;
+    let base = match &args.id {
+        Some(id) => id.clone(),
+        None => rounds::id_from_url(target, &[]),
+    };
+    change(project, |r| {
+        let mut after = args.after.clone();
+        let mut added = Vec::new();
+        for (page, mut loaded) in variants.iter().zip(loaded) {
+            let device = page.device.clone().unwrap_or_default();
+            let id = format!("{base}-{device}");
+            loaded.title = Some(format!("{} · {device}", loaded.title.take().or(args.title.clone()).unwrap_or_else(|| base.clone())));
+            let one = rounds::AddArgs { id: Some(id.clone()), title: None, after: after.clone(), ..args.clone() };
+            added.push(rounds::add(r, target, loaded, one)?);
+            if after.is_some() {
+                after = Some(id);
+            }
+        }
+        Ok(serde_json::json!({ "pages": added }))
+    })
+}
+
 /// When the person last finished a review of `project`, if ever.
 fn last_review(project: &Path) -> Option<String> {
     editstudio_core::session::read_session(project)
@@ -507,7 +557,8 @@ fn recapture(project: &Path, ids: &[String], browser: Option<PathBuf>, wait: u64
     let base = WebArgs {
         viewport: (1280, 800),
         viewport_only: false,
-        scale: 1.0,
+        scale: None,
+        devices: Vec::new(),
         theme: ThemeArg::System,
         wait,
         browser,
@@ -551,14 +602,13 @@ fn run(command: Command) -> (String, Outcome) {
     use Command as C;
     let (name, result) = match command {
         C::New { project, title, pages, pixel_ratio, sheet, web } => {
-            let result = web.page(String::new()).and_then(|web| rounds::new(&project, title, &pages, pixel_ratio, &sheet.sheet(), &web));
+            let result = web.settings().and_then(|web| rounds::new(&project, title, &pages, pixel_ratio, &sheet.sheet(), &web));
             ("new", result)
         }
         C::Add { project, image, id, title, replace, after, context, pixel_ratio, sheet, web } => {
             let last_review = last_review(&project);
             let args = rounds::AddArgs { id, title, replace, context, after, pixel_ratio, last_review };
-            let loaded = web.page(String::new()).and_then(|web| rounds::load(&image, &sheet.sheet(), &web));
-            ("add", loaded.and_then(|loaded| change(&project, |r| rounds::add(r, &image, loaded, args))))
+            ("add", web.settings().and_then(|web| add_pages(&project, &image, &sheet.sheet(), &web, args)))
         }
         C::Login { url, forget, browser, timeout } => {
             let result = match url {
@@ -600,7 +650,13 @@ fn run(command: Command) -> (String, Outcome) {
         C::Capture { window, monitor, url, web, crop, output, overwrite } => {
             let subject = match (window, url) {
                 (Some(w), _) => Ok(capture::Subject::Window(w)),
-                (None, Some(url)) => web.page(url).map(capture::Subject::Url),
+                (None, Some(url)) => web.settings().and_then(|web| match web.pages_for(&url).as_slice() {
+                    [_] if !editstudio_cli::web::is_url(&url) => {
+                        Err(Failure::invalid(format!("--url must start with http://, https:// or file:// (got {url:?})")))
+                    }
+                    [page] => Ok(capture::Subject::Url(page.clone())),
+                    _ => Err(Failure::invalid("capture takes one device (one file); new and add take several")),
+                }),
                 (None, None) => Ok(capture::Subject::Monitor(monitor)),
             };
             ("capture", subject.and_then(|subject| capture::capture(subject, crop, &output, overwrite)))

@@ -537,6 +537,12 @@ fn a_web_page_by_url_is_taken_whole() {
     let (_, out) = run(&[&"capture", &"--url", &menu_url, &"--wait", &"0", &"--do", &"click:#none", &"--output", &dir.path("n.png")]);
     assert_eq!(out["error"]["code"], "page_failed", "{out}");
 
+    // Responsive: one page per device, each with its own size and scale.
+    let (code, out) = run(&[&"new", &dir.path("resp"), &"--page", &format!("home={menu_url}"), &"--devices", &"mobile,desktop", &"--viewport-only", &"--wait", &"0"]);
+    assert_eq!(code, 0, "{out}");
+    let pages: Vec<(&str, &Value)> = out["pages"].as_array().unwrap().iter().map(|p| (p["id"].as_str().unwrap(), &p["size"])).collect();
+    assert_eq!(pages, [("home-mobile", &serde_json::json!({ "w": 780, "h": 1688 })), ("home-desktop", &serde_json::json!({ "w": 1440, "h": 900 }))]);
+
     let (code, out) = run(&[&"capture", &"--url", &"ftp://x", &"--output", &dir.path("x.png")]);
     assert_eq!((code, out["error"]["code"].as_str()), (2, Some("invalid_arguments")));
 
