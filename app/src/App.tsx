@@ -130,10 +130,22 @@ export function App() {
 
   const page = project?.pages.find((p) => p.id === pageId) ?? null;
 
-  // Prepare the page on screen for smart select once the model is ready (and after moves).
+  // Prepare pages for smart select once the model is ready (and after moves): the one
+  // on screen first, then the others, so switching pages is instant.
+  const looks = project?.pages.map((p) => `${p.id}:${p.look}`).join(",");
   useEffect(() => {
-    if (page && smart.state === "ready") api.preparePage(page.id).catch(() => undefined);
-  }, [page?.id, page?.look, smart.state]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (!project || !page || smart.state !== "ready") return;
+    let stopped = false;
+    (async () => {
+      for (const id of [page.id, ...project.pages.map((p) => p.id).filter((id) => id !== page.id)]) {
+        if (stopped) return;
+        await api.preparePage(id).catch(() => undefined);
+      }
+    })();
+    return () => {
+      stopped = true;
+    };
+  }, [page?.id, looks, smart.state]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function run(call: Promise<{ project: Project; reloaded?: boolean }>): Promise<ApiError | null> {
     try {
@@ -299,6 +311,7 @@ export function App() {
         addNote={addNote}
         moveBlock={moveBlock}
         snapRect={snapRect}
+        smartReady={smart.state === "ready"}
         onPointer={setPointer}
         onZoom={setZoom}
       />

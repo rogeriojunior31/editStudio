@@ -332,7 +332,7 @@ async fn objects_at(app: tauri::AppHandle, page: String, x: i32, y: i32) -> Resu
         let state = app.state::<AppState>();
         let look = page_look(&state, &page)?;
         let found = state.smart.objects_at(&page, look, Point::new(x, y))?;
-        Some(Value::Array(found.into_iter().map(notes::rect_json).collect()))
+        Some(json!({ "rects": found.rects.into_iter().map(notes::rect_json).collect::<Vec<_>>(), "best": found.best }))
     })
     .await
     .map(|v| v.unwrap_or(Value::Null))

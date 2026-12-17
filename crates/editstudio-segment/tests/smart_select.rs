@@ -32,8 +32,8 @@ fn pointing_at_each_sprite_selects_just_that_sprite() {
     let page = segmenter.encode(&scene()).unwrap();
 
     let ball = segmenter.objects_at(&page, Point::new(250, 200)).unwrap();
-    assert!(near(ball[0], Rect::new(220, 170, 61, 61)), "{ball:?}");
+    assert!(near(ball.rects[ball.best], Rect::new(220, 170, 61, 61)), "{ball:?}");
 
     let block = segmenter.objects_at(&page, Point::new(340, 200)).unwrap();
-    assert!(near(block[0], Rect::new(320, 170, 40, 70)), "{block:?}");
+    assert!(near(block.rects[block.best], Rect::new(320, 170, 40, 70)), "{block:?}");
 }

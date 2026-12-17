@@ -38,6 +38,15 @@ impl From<ort::Error> for Error {
     }
 }
 
+/// What is under a point.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Objects {
+    /// Smallest first.
+    pub rects: Vec<Rect>,
+    /// Index in `rects` of the one the model rates most likely.
+    pub best: usize,
+}
+
 /// A page prepared for smart select.
 pub struct Encoded {
     embedding: ArrayD<f32>,
@@ -76,11 +85,12 @@ impl Segmenter {
         Ok(Encoded { embedding, width: w, height: h })
     }
 
-    /// Objects under `at`, smallest first: the part pointed at, then what it belongs to.
-    pub fn objects_at(&mut self, page: &Encoded, at: Point) -> Result<Vec<Rect>, Error> {
+    /// Objects under `at`, smallest first (the part pointed at, then what it
+    /// belongs to), and which of them the model is most sure the person means.
+    pub fn objects_at(&mut self, page: &Encoded, at: Point) -> Result<Objects, Error> {
         let (w, h) = (page.width, page.height);
         if at.x < 0 || at.y < 0 || at.x >= w as i32 || at.y >= h as i32 {
-            return Ok(Vec::new());
+            return Ok(Objects::default());
         }
         let scale = Self::scale(w, h);
         // One positive point plus SAM's padding point (label -1).
@@ -96,9 +106,10 @@ impl Segmenter {
             "orig_im_size" => Tensor::from_array(Array1::from(vec![h as f32, w as f32]))?,
         ])?;
         let masks = out["masks"].try_extract_array::<f32>()?;
+        let scores = out["iou_predictions"].try_extract_array::<f32>()?;
         let shape = masks.shape().to_vec();
         let page_area = w as f64 * h as f64;
-        let mut found: Vec<Rect> = Vec::new();
+        let mut found: Vec<(Rect, f32)> = Vec::new();
         for m in 0..shape[1] {
             let (mut l, mut t, mut r, mut b) = (usize::MAX, usize::MAX, 0usize, 0usize);
             for y in 0..shape[2] {
@@ -116,11 +127,17 @@ impl Segmenter {
             }
             let rect = Rect::new(l as i32, t as i32, (r - l + 1) as i32, (b - t + 1) as i32);
             let reasonable = rect.w >= MIN_SIDE && rect.h >= MIN_SIDE && (rect.area() as f64) < page_area * MAX_AREA_FRACTION;
-            if reasonable && rect.contains(at) && !found.iter().any(|f| f.iou(&rect) > SAME_IOU) {
-                found.push(rect);
+            if !(reasonable && rect.contains(at)) {
+                continue;
+            }
+            let score = scores[[0, m]];
+            match found.iter_mut().find(|(f, _)| f.iou(&rect) > SAME_IOU) {
+                Some(same) => same.1 = same.1.max(score),
+                None => found.push((rect, score)),
             }
         }
-        found.sort_by_key(|r| r.area());
-        Ok(found)
+        found.sort_by_key(|(r, _)| r.area());
+        let best = (0..found.len()).max_by(|&a, &b| found[a].1.total_cmp(&found[b].1)).unwrap_or(0);
+        Ok(Objects { rects: found.into_iter().map(|(r, _)| r).collect(), best })
     }
 }

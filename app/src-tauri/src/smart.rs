@@ -2,8 +2,8 @@
 //! background, pages are prepared as they are shown, and hovering asks for the
 //! objects under the pointer. Until it is ready, detected regions still work.
 
-use editstudio_core::{Point, Rect};
-use editstudio_segment::{ensure_model, model_dir, Encoded, Segmenter, MODEL_BYTES};
+use editstudio_core::Point;
+use editstudio_segment::{ensure_model, model_dir, Encoded, Objects, Segmenter, MODEL_BYTES};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -93,7 +93,7 @@ impl Smart {
     }
 
     /// Objects under `at` on a prepared page; `None` while not ready.
-    pub fn objects_at(&self, page: &str, look: u64, at: Point) -> Option<Vec<Rect>> {
+    pub fn objects_at(&self, page: &str, look: u64, at: Point) -> Option<Objects> {
         let encoded = self.prepared(page, look)?;
         let mut guard = self.segmenter.lock().unwrap();
         guard.as_mut()?.objects_at(&encoded, at).ok()

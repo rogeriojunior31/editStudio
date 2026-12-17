@@ -9,7 +9,8 @@ type View = { scale: number; ox: number; oy: number };
 
 type Pending = {
   note: NewNote;
-  anchor: XY; // image coordinates the popover points at
+  anchor: XY; // image coordinates the popover opens below
+  above?: number; // image y it opens above when there is no room below
   label: string;
   question?: { n: number | null };
   error?: string;
@@ -18,7 +19,7 @@ type Pending = {
 type Mode =
   | { type: "idle" }
   | { type: "pan"; sx: number; sy: number; ox: number; oy: number }
-  | { type: "press"; at: XY; sx: number; sy: number }
+  | { type: "press"; at: XY; sx: number; sy: number; target: Rect | null }
   | { type: "box"; a: XY; b: XY }
   | { type: "drag"; from: Rect; start: XY; now: XY }
   | { type: "resize"; rect: Rect; handle: string; start: XY; now: XY };
@@ -32,6 +33,8 @@ type Props = {
   addNote(note: NewNote, comment: string, ownership?: "child" | "standalone"): Promise<ApiError | null>;
   moveBlock(from: Rect, to: Rect): Promise<ApiError | null>;
   snapRect(rect: Rect): Promise<Rect | null>;
+  /** Smart select is on: only its answers are offered while hovering. */
+  smartReady: boolean;
   onPointer(p: XY | null): void;
   onZoom(z: number): void;
 };
@@ -90,23 +93,6 @@ function iou(a: Rect, b: Rect): number {
   return i / (a.w * a.h + b.w * b.h - i);
 }
 
-const within = (outer: Rect, inner: Rect) =>
-  inner.x >= outer.x && inner.y >= outer.y && inner.x + inner.w <= outer.x + outer.w && inner.y + inner.h <= outer.y + outer.h;
-
-/**
- * Levels under the pointer, smallest first: smart select's objects, then the
- * detected regions that enclose the largest of them (others are noise there).
- */
-function mergeLevels(objects: Rect[], regions: Region[], p: XY): Region[] {
-  const out: Region[] = objects.map((rect) => ({ rect, label: "" }));
-  const largest = objects[objects.length - 1];
-  for (const r of levelsAt(regions, p)) {
-    if (largest && (!within(r.rect, largest) || r.rect.w * r.rect.h <= largest.w * largest.h)) continue;
-    if (!out.some((o) => iou(o.rect, r.rect) > 0.9)) out.push(r);
-  }
-  return out;
-}
-
 /** Regions under a point, smallest first (the wheel steps outwards). */
 function levelsAt(regions: Region[], p: XY): Region[] {
   const out: Region[] = [];
@@ -129,9 +115,14 @@ export function Canvas(props: Props) {
   const [space, setSpace] = useState(false);
   const [hoverPin, setHoverPin] = useState<string | null>(null);
   // Smart select's answer for the last point asked, and whether a question is in flight.
-  const [smart, setSmart] = useState<{ at: XY; rects: Rect[] } | null>(null);
-  const asking = useRef<XY | null>(null);
-  const wanted = useRef<XY | null>(null);
+  // Answers are tagged with the page and look they were asked about: a reply that
+  // arrives after switching pages (or moving a block) belongs to another image.
+  const [smart, setSmart] = useState<{ key: string; at: XY; rects: Rect[]; best: number } | null>(null);
+  const pageKey = `${page.id}\u0000${page.look}`;
+  const currentKey = useRef(pageKey);
+  currentKey.current = pageKey;
+  const asking = useRef(false);
+  const wanted = useRef<{ key: string; id: string; at: XY } | null>(null);
 
   useLayoutEffect(() => {
     const el = host.current!;
@@ -186,42 +177,48 @@ export function Canvas(props: Props) {
 
   const levels = useMemo(() => {
     if (!pointer || !inside(pointer)) return [];
-    const fresh = smart && Math.abs(smart.at.x - pointer.x) <= 3 && Math.abs(smart.at.y - pointer.y) <= 3 && smart.rects.length > 0;
-    return fresh ? mergeLevels(smart.rects, page.regions, pointer) : levelsAt(page.regions, pointer);
-  }, [pointer, page.regions, smart]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (!props.smartReady) return levelsAt(page.regions, pointer);
+    // Smart select on: show its latest answer while the pointer stays on that object;
+    // between answers show nothing rather than the detector's guesses.
+    if (!smart || smart.key !== pageKey) return [];
+    const objects = smart.rects.filter((r) => contains(r, pointer));
+    if (!objects.length || !contains(smart.rects[0], pointer)) return [];
+    return objects.map((rect) => ({ rect, label: "" }));
+  }, [pointer, page.regions, smart, pageKey, props.smartReady]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Ask smart select about the latest pointer position, one question at a time.
-  const ask = useCallback(
-    (p: XY) => {
-      wanted.current = p;
-      if (asking.current) return;
-      asking.current = p;
-      api
-        .objectsAt(page.id, p.x, p.y)
-        .then((rects) => {
-          if (!rects) return;
-          setSmart((prev) => {
-            // A different object under the pointer starts again at its smallest level.
-            const before = prev?.rects[0];
-            if (!before || !rects[0] || iou(before, rects[0]) < 0.9) setLevel(0);
-            return { at: p, rects };
-          });
-        })
-        .catch(() => undefined)
-        .finally(() => {
-          asking.current = null;
-          const next = wanted.current;
-          if (next && (next.x !== p.x || next.y !== p.y)) ask(next);
+  // Ask smart select about the latest pointer position, one question at a time.
+  const ask = useCallback((q: { key: string; id: string; at: XY }) => {
+    wanted.current = q;
+    if (asking.current) return;
+    asking.current = true;
+    api
+      .objectsAt(q.id, q.at.x, q.at.y)
+      .then((found) => {
+        if (!found || q.key !== currentKey.current) return;
+        const { rects, best } = found;
+        setSmart((prev) => {
+          // A different object under the pointer starts at the model's best guess;
+          // the same object keeps the level the wheel chose.
+          const before = prev?.key === q.key ? prev.rects[0] : undefined;
+          if (!before || !rects[0] || iou(before, rects[0]) < 0.9) setLevel(best);
+          return { key: q.key, at: q.at, rects, best };
         });
-    },
-    [page.id],
-  );
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        asking.current = false;
+        const next = wanted.current;
+        if (next && next !== q && next.key === currentKey.current) ask(next);
+      });
+  }, []);
   useEffect(() => setSmart(null), [page.id, page.look]);
   const hovered = levels.length ? levels[Math.min(level, levels.length - 1)] : null;
   const picking = (tool === "region" || tool === "move") && mode.type === "idle" && !pending;
 
   function open(note: NewNote, anchor: XY, label: string) {
-    setPending({ note, anchor, label });
+    const above = note.kind === "rect" ? note.rect.y : undefined;
+    setPending({ note, anchor, label, above });
     setComment("");
   }
 
@@ -264,7 +261,8 @@ export function Canvas(props: Props) {
     }
     if (tool === "point") open({ kind: "point", at: p }, p, t("kind.point"));
     else if (tool === "box") setMode({ type: "box", a: p, b: p });
-    else setMode({ type: "press", at: p, sx: e.clientX, sy: e.clientY });
+    // What is highlighted when the button goes down is what a click selects.
+    else setMode({ type: "press", at: p, sx: e.clientX, sy: e.clientY, target: hovered?.rect ?? null });
   }
 
   function onHandleDown(e: React.PointerEvent, handle: string) {
@@ -279,7 +277,7 @@ export function Canvas(props: Props) {
     const p = toImage(e.clientX, e.clientY);
     setPointer(p);
     if ((tool === "region" || tool === "move") && mode.type === "idle" && inside(p)) {
-      if (!pointer || pointer.x !== p.x || pointer.y !== p.y) ask(p);
+      if (!pointer || pointer.x !== p.x || pointer.y !== p.y) ask({ key: pageKey, id: page.id, at: p });
     }
     props.onPointer(inside(p) ? p : null);
     switch (mode.type) {
@@ -304,14 +302,20 @@ export function Canvas(props: Props) {
     const m = mode;
     setMode({ type: "idle" });
     if (m.type === "press") {
-      if (hovered) open({ kind: "rect", rect: hovered.rect }, { x: hovered.rect.x, y: hovered.rect.y }, t("kind.region"));
+      let target = m.target;
+      if (!target && props.smartReady) {
+        // Clicked before the hover answer arrived: ask now and take the model's best guess.
+        const found = await api.objectsAt(page.id, m.at.x, m.at.y).catch(() => null);
+        target = found?.rects[found.best] ?? null;
+      }
+      if (target) open({ kind: "rect", rect: target }, { x: target.x, y: target.y + target.h }, t("kind.region"));
       else open({ kind: "point", at: m.at }, m.at, t("kind.point"));
     } else if (m.type === "box") {
       let r = clip(fromCorners(m.a, m.b), page.size.w, page.size.h);
       if (r.w < 4 || r.h < 4) return;
       // In Select region a loose box snaps to what it surrounds; Alt keeps it exact.
       if (tool === "region" && !e.altKey) r = (await props.snapRect(r)) ?? r;
-      open({ kind: "rect", rect: r }, { x: r.x, y: r.y }, t("kind.region"));
+      open({ kind: "rect", rect: r }, { x: r.x, y: r.y + r.h }, t("kind.region"));
     } else if (m.type === "drag") {
       const dx = m.now.x - m.start.x;
       const dy = m.now.y - m.start.y;
@@ -362,7 +366,11 @@ export function Canvas(props: Props) {
   const popoverAt = pending
     ? {
         left: Math.min(Math.max(8, sx(pending.anchor.x)), size.w - 308),
-        top: Math.min(Math.max(8, sy(pending.anchor.y) + 8), size.h - 200),
+        top: (() => {
+          const below = sy(pending.anchor.y) + 8;
+          if (below + 200 <= size.h || pending.above === undefined) return Math.min(Math.max(8, below), size.h - 200);
+          return Math.max(8, sy(pending.above) - 8 - 190);
+        })(),
       }
     : null;
 
