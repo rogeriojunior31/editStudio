@@ -537,7 +537,7 @@ fn add_pages(project: &Path, target: &str, sheet: &rounds::Sheet, web: &editstud
     let variants = if editstudio_cli::web::is_url(target) { web.pages_for(target) } else { vec![web.page.clone()] };
     if let [page] = variants.as_slice() {
         let loaded = rounds::load(target, sheet, page)?;
-        return change(project, |r| rounds::add(r, target, loaded, args));
+        return change(project, |r| rounds::add(project, r, target, loaded, args));
     }
     let jobs: Vec<(String, editstudio_cli::web::Page)> = variants.iter().map(|p| (target.to_owned(), p.clone())).collect();
     let loaded = rounds::load_many(&jobs, sheet).into_iter().collect::<Result<Vec<_>, Failure>>()?;
@@ -553,7 +553,7 @@ fn add_pages(project: &Path, target: &str, sheet: &rounds::Sheet, web: &editstud
             let id = format!("{base}-{device}");
             loaded.title = Some(format!("{} · {device}", loaded.title.take().or(args.title.clone()).unwrap_or_else(|| base.clone())));
             let one = rounds::AddArgs { id: Some(id.clone()), title: None, after: after.clone(), ..args.clone() };
-            added.push(rounds::add(r, target, loaded, one)?);
+            added.push(rounds::add(project, r, target, loaded, one)?);
             if after.is_some() {
                 after = Some(id);
             }
@@ -612,7 +612,7 @@ fn recapture(project: &Path, ids: &[String], browser: Option<PathBuf>, wait: u64
                 pixel_ratio: None,
                 last_review: last_review.clone(),
             };
-            recaptured.push(rounds::add(r, &url, page, args)?);
+            recaptured.push(rounds::add(project, r, &url, page, args)?);
         }
         Ok(serde_json::json!({ "recaptured": recaptured, "failed": failed }))
     })

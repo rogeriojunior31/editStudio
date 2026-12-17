@@ -21,7 +21,7 @@ use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::hash::{Hash, Hasher};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub const FORMAT: &str = "editstudio-project";
 pub const VERSION: u32 = 1;
@@ -181,6 +181,11 @@ fn image_hash(image: &image::RgbaImage) -> String {
 
 fn image_path(id: &str) -> String {
     format!("pages/{id}.png")
+}
+
+/// Where a saved project keeps a page's current screenshot.
+pub fn page_image(project: &Path, id: &str) -> PathBuf {
+    project.join("pages").join(format!("{id}.png"))
 }
 
 fn previous_path(id: &str) -> String {

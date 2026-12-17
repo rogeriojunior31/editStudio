@@ -25,7 +25,7 @@ pub use note::{History, Note, ParentLink, ParentState, Shape, MAX_STROKE_POINTS}
 pub use page::Page;
 pub use page::PreviousPage;
 pub use picker::CandidatePicker;
-pub use project::{load_project, save_project, ProjectError};
+pub use project::{load_project, page_image, save_project, ProjectError};
 pub use review::Review;
 pub use target::Target;
 

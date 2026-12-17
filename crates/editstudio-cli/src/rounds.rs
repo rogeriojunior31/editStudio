@@ -134,10 +134,12 @@ fn new_page(image: image::RgbaImage, id: String, title: String, animation: Optio
     page
 }
 
-pub fn page_summary(page: &Page) -> Value {
+/// A page as the agent sees it; `image` is its screenshot in the saved project, to look at.
+pub fn page_summary(project: &Path, page: &Page) -> Value {
     let mut v = json!({
         "id": page.id,
         "title": page.title,
+        "image": editstudio_core::page_image(project, &page.id),
         "size": { "w": page.image.width(), "h": page.image.height() },
         "notes": page.notes.len(),
         "regions": page.candidates.len(),
@@ -315,7 +317,8 @@ pub fn new(
         review.pages.push(page);
     }
     save_project(&review, project)?;
-    let mut out = json!({ "project": absolute(project)?, "pages": review.pages.iter().map(page_summary).collect::<Vec<_>>() });
+    let root = absolute(project)?;
+    let mut out = json!({ "project": root, "pages": review.pages.iter().map(|p| page_summary(&root, p)).collect::<Vec<_>>() });
     if !captures.is_empty() {
         out["captures"] = json!(captures);
     }
@@ -356,7 +359,7 @@ pub fn checked_ratio(ratio: Option<f64>) -> Result<Option<f64>, Failure> {
 /// Adds the page `load` made of `target` (an image file, or a web page that
 /// brings its own context, pixel ratio and title). Load first: a web page
 /// takes seconds, too long to hold the project.
-pub fn add(review: &mut Review, target: &str, loaded: Loaded, args: AddArgs) -> Outcome {
+pub fn add(project: &Path, review: &mut Review, target: &str, loaded: Loaded, args: AddArgs) -> Outcome {
     let pixel_ratio = checked_ratio(args.pixel_ratio)?;
     let context = args
         .context
@@ -402,7 +405,7 @@ pub fn add(review: &mut Review, target: &str, loaded: Loaded, args: AddArgs) -> 
             at
         }
     };
-    let summary = page_summary(&review.pages[index]);
+    let summary = page_summary(&absolute(project)?, &review.pages[index]);
     let mut out = json!({ "page": summary, "position": index + 1, "replaced": args.replace });
     if let Some(capture) = loaded.capture {
         out["capture"] = capture;
@@ -447,11 +450,12 @@ fn session_json(s: &Session) -> Value {
 pub fn status(project: &Path) -> Outcome {
     let review = load_project(project)?;
     let session = read_session(project)?;
+    let root = absolute(project)?;
     Ok(json!({
-        "project": absolute(project)?,
+        "project": root,
         "title": review.title,
         "reviewNotes": review.notes.len(),
-        "pages": review.pages.iter().map(page_summary).collect::<Vec<_>>(),
+        "pages": review.pages.iter().map(|p| page_summary(&root, p)).collect::<Vec<_>>(),
         "session": session.as_ref().map(|s| {
             let mut v = session_json(s);
             if s.status == SessionStatus::Open {
