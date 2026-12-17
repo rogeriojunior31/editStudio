@@ -3,6 +3,7 @@
 
 pub mod capture;
 pub mod mcp;
+mod mcp_clients;
 pub mod notes;
 pub mod out;
 pub mod rounds;

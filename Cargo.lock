@@ -1056,6 +1056,7 @@ dependencies = [
  "editstudio-ocr",
  "image",
  "serde_json",
+ "toml_edit",
  "tungstenite",
  "windows",
  "xcap",
@@ -4469,6 +4470,7 @@ dependencies = [
  "indexmap 2.14.2",
  "toml_datetime",
  "toml_parser",
+ "toml_writer",
  "winnow",
 ]
 

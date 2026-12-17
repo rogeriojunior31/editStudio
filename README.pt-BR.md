@@ -155,7 +155,7 @@ irm https://github.com/rogeriojunior31/editStudio/releases/latest/download/insta
 
 Ela baixa o instalador mais recente, confere o SHA-256 e instala sem perguntas, como descrito abaixo; o `editstudio` já funciona naquele terminal. Para escolher versão ou pasta, defina antes `$env:EDITSTUDIO_VERSION` ou `$env:EDITSTUDIO_DIR`. Como todo script baixado da web, dá para [ler antes](scripts/get.ps1).
 
-**Instalador.** Baixe `editStudio-<versão>-windows-x64-setup.exe` em [Releases](../../releases/latest) e execute. Não precisa de administrador. Ele instala o app de revisão e o comando `editstudio` para o seu usuário, coloca o comando no PATH, instala a skill do Claude Code e adiciona o editStudio ao menu Iniciar. Para desinstalar, vá em *Configurações → Aplicativos*, o que desfaz tudo isso. Depois, num terminal novo: `editstudio doctor`.
+**Instalador.** Baixe `editStudio-<versão>-windows-x64-setup.exe` em [Releases](../../releases/latest) e execute. Não precisa de administrador. Ele instala o app de revisão e o comando `editstudio` para o seu usuário, coloca o comando no PATH, instala a skill do Claude Code, adiciona o [servidor MCP](#outros-agentes-mcp) aos outros agentes que você tem instalados e adiciona o editStudio ao menu Iniciar. Para desinstalar, vá em *Configurações → Aplicativos*, o que desfaz tudo isso. Depois, num terminal novo: `editstudio doctor`.
 
 Os executáveis ainda não são assinados, então o SmartScreen do Windows pode avisar na primeira vez (*Mais informações → Executar assim mesmo*). O arquivo `.sha256` ao lado de cada download serve para conferir.
 
@@ -213,14 +213,16 @@ Agentes que usam ferramentas [MCP](https://modelcontextprotocol.io) em vez de um
 
 Enquanto o servidor roda, a janela mostra o agente como esperando, inclusive entre as chamadas. Se o cliente fechar, a janela mostra o agente como desconectado, e o trabalho da pessoa continua salvo.
 
-Adicione ao seu cliente:
+O `editstudio setup` (que o instalador, o Scoop e a instalação de uma linha executam) adiciona o servidor sozinho nos clientes instalados para o seu usuário: Claude Desktop, Cursor, Windsurf, VS Code e Codex. Ele só mexe na entrada `editstudio`, mantém todo o resto do arquivo, não toca numa entrada `editstudio` que rode outra coisa, e `editstudio setup --remove` tira a entrada de novo. Depois, reinicie o cliente; o `editstudio doctor` lista onde ele está registrado, e `--no-mcp` pula essa etapa.
+
+Para adicionar à mão:
 
 | Cliente | Configuração |
 | --- | --- |
 | Claude Code | `claude mcp add editstudio -- editstudio mcp` (ou use a skill que o instalador adiciona) |
 | Claude Desktop | `%APPDATA%\Claude\claude_desktop_config.json`: `"mcpServers": { "editstudio": { "command": "editstudio", "args": ["mcp"] } }` |
 | Cursor | `~/.cursor/mcp.json`: a mesma entrada `mcpServers` |
-| VS Code | `.vscode/mcp.json`: `"servers": { "editstudio": { "type": "stdio", "command": "editstudio", "args": ["mcp"] } }` |
+| VS Code | `%APPDATA%\Code\User\mcp.json`, ou `.vscode/mcp.json` num projeto: `"servers": { "editstudio": { "type": "stdio", "command": "editstudio", "args": ["mcp"] } }` |
 | Codex | `~/.codex/config.toml`: `[mcp_servers.editstudio]` com `command = "editstudio"` e `args = ["mcp"]` |
 
 Se o cliente não encontrar o `editstudio`, reinicie-o depois de instalar para ele ver o PATH novo, ou informe o caminho completo do `editstudio.exe`.

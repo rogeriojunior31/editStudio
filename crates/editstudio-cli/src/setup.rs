@@ -1,6 +1,8 @@
 //! `editstudio setup`: makes an installed editStudio ready for agents (the
-//! installer runs it): the `editstudio` command on the user's PATH and the
-//! agent skill where Claude Code finds it. `--remove` undoes both.
+//! installer runs it): the `editstudio` command on the user's PATH, the agent
+//! skill where Claude Code finds it, and the MCP server in the other installed
+//! clients (Claude Desktop, Cursor, Windsurf, VS Code, Codex). `--remove`
+//! undoes all three.
 
 use crate::out::{Failure, Outcome};
 use serde_json::json;
@@ -10,7 +12,7 @@ use std::path::{Path, PathBuf};
 /// inside the crate, so it is in the published package too.
 pub(crate) const SKILL: &str = include_str!("../skill/SKILL.md");
 
-pub fn setup(remove: bool, path: bool, skill: bool) -> Outcome {
+pub fn setup(remove: bool, path: bool, skill: bool, mcp: bool) -> Outcome {
     let exe = std::env::current_exe().map_err(|e| Failure::io(e.to_string()))?;
     let dir = exe.parent().ok_or_else(|| Failure::io("no folder for this executable"))?.to_path_buf();
     let path_state = if path { on_path(&dir, !remove)? } else { "skipped" };
@@ -21,11 +23,23 @@ pub fn setup(remove: bool, path: bool, skill: bool) -> Outcome {
         (Some(d), true) if remove => remove_skill(d, &dir)?,
         (Some(d), true) => install_skill(d)?,
     };
+    let clients = if mcp { crate::mcp_clients::register(&exe, remove) } else { Vec::new() };
+    let changed: Vec<&str> =
+        clients.iter().filter(|c| matches!(c["state"].as_str(), Some("added" | "updated"))).filter_map(|c| c["client"].as_str()).collect();
+    let changed: Vec<&str> = changed.iter().enumerate().filter(|(i, c)| !changed[..*i].contains(c)).map(|(_, c)| *c).collect();
+    let mut notes = Vec::new();
+    if path_state == "added" {
+        notes.push("Open a new terminal (or restart your agent) to use `editstudio`.".to_owned());
+    }
+    if !changed.is_empty() {
+        notes.push(format!("Restart {} to load the editstudio MCP server.", changed.join(", ")));
+    }
     Ok(json!({
         "removed": remove,
         "path": { "dir": dir, "state": path_state },
         "skill": { "dir": skill_dir, "state": skill_state },
-        "note": if path_state == "added" { Some("Open a new terminal (or restart your agent) to use `editstudio`.") } else { None },
+        "mcp": if mcp { json!(clients) } else { json!("skipped") },
+        "note": (!notes.is_empty()).then(|| notes.join(" ")),
     }))
 }
 

@@ -333,7 +333,7 @@ enum Command {
     /// Make this installation ready for agents: put `editstudio` on the user's PATH and the
     /// agent skill where Claude Code finds it (the installer runs this). --remove undoes both.
     Setup {
-        /// Undo: take the folder off PATH and remove the skill.
+        /// Undo: take the folder off PATH, remove the skill and the MCP client entries.
         #[arg(long)]
         remove: bool,
         /// Leave PATH alone.
@@ -342,6 +342,9 @@ enum Command {
         /// Leave the skill alone.
         #[arg(long)]
         no_skill: bool,
+        /// Leave the MCP clients' config alone (Claude Desktop, Cursor, Windsurf, VS Code, Codex).
+        #[arg(long)]
+        no_mcp: bool,
     },
     /// Serve the Model Context Protocol over stdin/stdout, for agents that use MCP tools
     /// (Claude Desktop, Cursor, VS Code, Codex...): start_review, wait_for_feedback, next_round...
@@ -677,7 +680,7 @@ fn run(command: Command) -> (String, Outcome) {
             ("capture", subject.and_then(|subject| capture::capture(subject, crop, &output, overwrite)))
         }
         C::Windows => ("windows", capture::windows()),
-        C::Setup { remove, no_path, no_skill } => ("setup", editstudio_cli::setup::setup(remove, !no_path, !no_skill)),
+        C::Setup { remove, no_path, no_skill, no_mcp } => ("setup", editstudio_cli::setup::setup(remove, !no_path, !no_skill, !no_mcp)),
         C::Doctor { ui } => ("doctor", rounds::doctor(ui.ui)),
         C::Mcp => unreachable!("main serves MCP before running commands"),
     };

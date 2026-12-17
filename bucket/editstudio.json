@@ -3,7 +3,7 @@
     "description": "Visual review rounds with AI agents: mark up screenshots, the agent gets exact pixel feedback.",
     "homepage": "https://github.com/rogeriojunior31/editStudio",
     "license": "MIT",
-    "notes": "editStudio's agent skill is installed for Claude Code (~/.claude/skills/editstudio). Run 'editstudio doctor' to check the setup.",
+    "notes": "editStudio's agent skill is installed for Claude Code (~/.claude/skills/editstudio) and its MCP server is added to the MCP clients you have installed; restart them to load it. Run 'editstudio doctor' to check the setup.",
     "architecture": {
         "64bit": {
             "url": "https://github.com/rogeriojunior31/editStudio/releases/download/v0.1.0/editStudio-0.1.0-windows-x64.zip",
