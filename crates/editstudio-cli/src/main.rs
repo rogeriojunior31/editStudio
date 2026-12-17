@@ -4,10 +4,7 @@
 //! indented with `--pretty`), including argument errors. Only `--help` and
 //! `--version` print text. See docs/AGENT-CLI.md.
 
-mod capture;
-mod notes;
-mod out;
-mod rounds;
+use editstudio_cli::{capture, notes, out, rounds};
 
 use clap::{ArgGroup, Args, Parser, Subcommand};
 use editstudio_core::project::update_project;

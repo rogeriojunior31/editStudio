@@ -44,7 +44,7 @@ fn canvas(page: &Page) -> Rect {
     Rect::new(0, 0, page.image.width() as i32, page.image.height() as i32)
 }
 
-fn rect_json(r: Rect) -> Value {
+pub fn rect_json(r: Rect) -> Value {
     json!({ "x": r.x, "y": r.y, "w": r.w, "h": r.h })
 }
 
@@ -79,7 +79,7 @@ fn region_at(page: &Page, at: Point, level: usize) -> Result<(Rect, Target), Fai
 }
 
 /// JSON for one note as listed: `n` is its on-screen number.
-fn note_json(page: &Page, index: usize) -> Value {
+pub fn note_json(page: &Page, index: usize) -> Value {
     let note = &page.notes[index];
     let mut v = json!({ "n": index + 1, "id": note.id });
     let o = v.as_object_mut().unwrap();
@@ -118,6 +118,40 @@ fn note_json(page: &Page, index: usize) -> Value {
         o.insert("parent".into(), json!({ "state": state, "n": parent }));
     }
     v
+}
+
+/// Regions a person can pick on the page as it looks now: the detected
+/// regions, or, once blocks were moved, the layout's blocks where they are.
+pub fn selectable_regions(page: &Page) -> Vec<Value> {
+    match &page.layout {
+        Some(layout) => layout
+            .groups
+            .iter()
+            .filter(|g| g.origin != editstudio_core::layout::GroupOrigin::Canvas)
+            .map(|g| {
+                let r = aligned_rect(editstudio_core::layout::layout_bounds(layout, &g.id));
+                json!({ "rect": rect_json(r), "label": g.label })
+            })
+            .collect(),
+        None => page
+            .candidates
+            .iter()
+            .map(|c| json!({ "rect": rect_json(c.bounds), "label": c.target.label }))
+            .collect(),
+    }
+}
+
+/// Everything a review UI shows for one page.
+pub fn page_view(page: &Page) -> Value {
+    json!({
+        "id": page.id,
+        "title": page.title,
+        "size": { "w": page.image.width(), "h": page.image.height() },
+        "pixelRatio": page.pixel_ratio,
+        "notes": (0..page.notes.len()).map(|i| note_json(page, i)).collect::<Vec<_>>(),
+        "regions": selectable_regions(page),
+        "hasFeedback": page.has_feedback(),
+    })
 }
 
 /// Finds a note by id or unique id prefix (4+ characters), on one page or all.
