@@ -1,0 +1,392 @@
+//! Projects and review rounds: new, add, remove, status, detect, review, wait,
+//! export, submit, cancel, open, doctor.
+
+use crate::out::{absolute, must_not_exist, not_exportable, Failure, Outcome};
+use editstudio_core::feedback::export_review;
+use editstudio_core::project::{load_project, save_project, PROJECT_FILE};
+use editstudio_core::review::{valid_page_id, MAX_PAGES};
+use editstudio_core::session::{
+    cancel_session, expire_session, read_session, start_session, submit_session, Session, SessionStatus,
+};
+use editstudio_core::{detect_blocks, Page, Review, MAX_PIXELS};
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+const MAX_INPUT_BYTES: u64 = 48 * 1024 * 1024;
+
+pub fn load_image(path: &Path) -> Result<image::RgbaImage, Failure> {
+    let meta = std::fs::metadata(path).map_err(|e| Failure::not_found(format!("{}: {e}", path.display())))?;
+    if meta.len() > MAX_INPUT_BYTES {
+        return Err(Failure::invalid(format!("{} is larger than 48 MiB", path.display())));
+    }
+    let image = image::open(path).map_err(|e| Failure::invalid(format!("{}: {e}", path.display())))?;
+    if image.width() as i64 * image.height() as i64 > MAX_PIXELS {
+        return Err(Failure::invalid(format!("{} has more than 32 million pixels", path.display())));
+    }
+    Ok(image.to_rgba8())
+}
+
+/// A safe, unused page id from a file name: other characters become `-`.
+pub fn id_from_path(path: &Path, taken: &[String]) -> String {
+    let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let mut base: String = stem
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') { c } else { '-' })
+        .collect::<String>()
+        .trim_start_matches('.')
+        .chars()
+        .take(120)
+        .collect();
+    if base.is_empty() {
+        base = "page".into();
+    }
+    let mut id = base.clone();
+    let mut n = 2;
+    while taken.contains(&id) {
+        id = format!("{base}-{n}");
+        n += 1;
+    }
+    id
+}
+
+fn checked_id(id: &str) -> Result<String, Failure> {
+    if valid_page_id(id) {
+        Ok(id.to_owned())
+    } else {
+        Err(Failure::invalid(format!("invalid page id {id:?}: use 1-128 of [A-Za-z0-9._-], not starting with '.'")))
+    }
+}
+
+fn new_page(image: image::RgbaImage, id: String, title: String) -> Page {
+    let mut page = Page::new(image, title);
+    page.id = id;
+    page.candidates = detect_blocks(&image::DynamicImage::ImageRgba8(page.image.clone()));
+    page
+}
+
+pub fn page_summary(page: &Page) -> Value {
+    json!({
+        "id": page.id,
+        "title": page.title,
+        "size": { "w": page.image.width(), "h": page.image.height() },
+        "notes": page.notes.len(),
+        "regions": page.candidates.len(),
+        "hasFeedback": page.has_feedback(),
+    })
+}
+
+/// The page a command acts on: the given id, or the only page.
+pub fn page_index(review: &Review, id: Option<&str>) -> Result<usize, Failure> {
+    match id {
+        Some(id) => review.pages.iter().position(|p| p.id == id).ok_or_else(|| {
+            let ids: Vec<&str> = review.pages.iter().map(|p| p.id.as_str()).collect();
+            Failure::not_found(format!("no page {id:?}")).with("pages", ids)
+        }),
+        None if review.pages.len() == 1 => Ok(0),
+        None => {
+            let ids: Vec<&str> = review.pages.iter().map(|p| p.id.as_str()).collect();
+            Err(Failure::invalid("the project has several pages: pass --page <id>").with("pages", ids))
+        }
+    }
+}
+
+/// Parses `[ID=]PATH[#TITLE]`.
+fn page_spec(spec: &str, taken: &[String]) -> Result<(String, PathBuf, Option<String>), Failure> {
+    let (rest, title) = match spec.rsplit_once('#') {
+        Some((rest, title)) if !title.is_empty() && !Path::new(spec).exists() => (rest, Some(title.to_owned())),
+        _ => (spec, None),
+    };
+    let (id, path) = match rest.split_once('=') {
+        Some((id, path)) if !Path::new(rest).exists() => (checked_id(id)?, PathBuf::from(path)),
+        _ => {
+            let path = PathBuf::from(rest);
+            (id_from_path(&path, taken), path)
+        }
+    };
+    if taken.contains(&id) {
+        return Err(Failure::invalid(format!("duplicate page id {id:?}")));
+    }
+    Ok((id, path, title))
+}
+
+pub fn new(project: &Path, title: String, specs: &[String]) -> Outcome {
+    if project.join(PROJECT_FILE).exists() || project.read_dir().is_ok_and(|mut d| d.next().is_some()) {
+        return Err(Failure::new("output_exists", 5, format!("{} already exists and is not empty", project.display())));
+    }
+    if specs.len() > MAX_PAGES {
+        return Err(Failure::invalid(format!("at most {MAX_PAGES} pages")));
+    }
+    let mut review = Review { title, notes: Vec::new(), pages: Vec::new() };
+    for spec in specs {
+        let taken: Vec<String> = review.pages.iter().map(|p| p.id.clone()).collect();
+        let (id, path, title) = page_spec(spec, &taken)?;
+        let image = load_image(&path)?;
+        let title = title.unwrap_or_else(|| id.clone());
+        review.pages.push(new_page(image, id, title));
+    }
+    save_project(&review, project)?;
+    Ok(json!({ "project": absolute(project)?, "pages": review.pages.iter().map(page_summary).collect::<Vec<_>>() }))
+}
+
+pub struct AddArgs {
+    pub id: Option<String>,
+    pub title: Option<String>,
+    pub replace: bool,
+    pub context: Option<String>,
+    pub after: Option<String>,
+}
+
+pub fn add(project: &Path, image_path: &Path, args: AddArgs) -> Outcome {
+    let mut review = load_project(project)?;
+    let context = args
+        .context
+        .map(|c| serde_json::from_str::<Value>(&c))
+        .transpose()
+        .map_err(|e| Failure::invalid(format!("--context is not valid JSON: {e}")))?;
+    let taken: Vec<String> = review.pages.iter().map(|p| p.id.clone()).collect();
+    let id = match args.id {
+        Some(id) => checked_id(&id)?,
+        None if args.replace => return Err(Failure::invalid("--replace needs --id")),
+        None => id_from_path(image_path, &taken),
+    };
+    let image = load_image(image_path)?;
+    let existing = review.pages.iter().position(|p| p.id == id);
+    let index = match (existing, args.replace) {
+        (Some(_), false) => {
+            return Err(Failure::invalid(format!("page {id:?} exists: pass --replace to swap its screenshot")))
+        }
+        (None, true) => return Err(Failure::not_found(format!("no page {id:?} to replace")).with("pages", taken)),
+        (Some(i), true) => {
+            let old = &review.pages[i];
+            let mut page = new_page(image, id.clone(), args.title.unwrap_or_else(|| old.title.clone()));
+            page.context = context.or_else(|| old.context.clone());
+            review.pages[i] = page;
+            i
+        }
+        (None, false) => {
+            if review.pages.len() >= MAX_PAGES {
+                return Err(Failure::invalid(format!("at most {MAX_PAGES} pages")));
+            }
+            let mut page = new_page(image, id.clone(), args.title.unwrap_or_else(|| id.clone()));
+            page.context = context;
+            let at = match &args.after {
+                Some(after) => page_index(&review, Some(after))? + 1,
+                None => review.pages.len(),
+            };
+            review.pages.insert(at, page);
+            at
+        }
+    };
+    let summary = page_summary(&review.pages[index]);
+    save_project(&review, project)?;
+    Ok(json!({ "page": summary, "position": index + 1, "replaced": args.replace }))
+}
+
+pub fn remove(project: &Path, id: &str) -> Outcome {
+    let mut review = load_project(project)?;
+    let index = page_index(&review, Some(id))?;
+    if review.pages.len() == 1 {
+        return Err(Failure::invalid("a project keeps at least one page"));
+    }
+    review.pages.remove(index);
+    save_project(&review, project)?;
+    Ok(json!({ "removed": id, "pages": review.pages.len() }))
+}
+
+fn session_json(s: &Session) -> Value {
+    serde_json::to_value(s).expect("sessions serialize")
+}
+
+pub fn status(project: &Path) -> Outcome {
+    let review = load_project(project)?;
+    let session = read_session(project)?;
+    Ok(json!({
+        "project": absolute(project)?,
+        "title": review.title,
+        "reviewNotes": review.notes.len(),
+        "pages": review.pages.iter().map(page_summary).collect::<Vec<_>>(),
+        "session": session.as_ref().map(session_json),
+    }))
+}
+
+pub fn detect(path: &Path) -> Outcome {
+    let image = load_image(path)?;
+    let regions = detect_blocks(&image::DynamicImage::ImageRgba8(image.clone()));
+    let regions: Vec<Value> = regions
+        .iter()
+        .map(|c| {
+            let b = c.bounds;
+            json!({ "rect": { "x": b.x, "y": b.y, "w": b.w, "h": b.h }, "label": c.target.label, "method": c.target.method })
+        })
+        .collect();
+    Ok(json!({ "size": { "w": image.width(), "h": image.height() }, "regions": regions }))
+}
+
+/// Summary of a submitted bundle: where it is and how much it holds.
+fn submitted(session: &Session) -> Outcome {
+    let feedback = session.output.join("feedback.json");
+    let text = std::fs::read_to_string(&feedback).map_err(|e| Failure::io(format!("{}: {e}", feedback.display())))?;
+    let json: Value = serde_json::from_str(&text).map_err(|e| Failure::io(e.to_string()))?;
+    fn count(items: &Value) -> usize {
+        items.as_array().map_or(0, |a| a.iter().map(|i| 1 + count(&i["items"])).sum())
+    }
+    let pages = json["pages"].as_array().cloned().unwrap_or_default();
+    let per_page: Vec<Value> = pages
+        .iter()
+        .map(|p| json!({ "id": p["id"], "items": count(&p["items"]), "moved": p["images"].get("result").is_some() }))
+        .collect();
+    Ok(json!({
+        "status": "submitted",
+        "session": session.id,
+        "feedback": feedback,
+        "output": session.output,
+        "pagesWithFeedback": per_page.len(),
+        "items": per_page.iter().map(|p| p["items"].as_u64().unwrap_or(0)).sum::<u64>(),
+        "reviewNotes": json["notes"].as_array().map_or(0, Vec::len),
+        "pages": per_page,
+        "unchangedPages": json["unchangedPages"].as_array().map_or(0, Vec::len),
+    }))
+}
+
+fn wait_for(project: &Path, session_id: &str, timeout: u64) -> Outcome {
+    let deadline = Instant::now() + Duration::from_secs(timeout);
+    loop {
+        let session = read_session(project)?.ok_or_else(|| Failure::new("no_open_session", 4, "the session disappeared"))?;
+        if session.id != session_id {
+            return Err(Failure::new("busy", 4, "another session replaced this one"));
+        }
+        match session.status {
+            SessionStatus::Submitted => return submitted(&session),
+            SessionStatus::Cancelled => {
+                return Err(Failure::new("cancelled", 6, "the person cancelled the review: there is no feedback"))
+            }
+            SessionStatus::Expired => return Err(Failure::new("timeout", 7, "the session expired: there is no feedback")),
+            SessionStatus::Open => {}
+        }
+        if Instant::now() >= deadline {
+            // Tell the UI nobody is waiting any more; a late submit is refused.
+            let _ = expire_session(project);
+            return Err(Failure::new("timeout", 7, format!("no feedback within {timeout} seconds: the session expired")));
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+}
+
+fn launch(ui: &Path, project: &Path) -> Result<(), Failure> {
+    std::process::Command::new(ui)
+        .arg(project)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map(drop)
+        .map_err(|e| Failure::new("ui_unavailable", 3, format!("cannot start {}: {e}", ui.display())))
+}
+
+fn no_ui() -> Failure {
+    Failure::new("ui_unavailable", 3, "no review UI configured: pass --ui <exe>, set EDITSTUDIO_UI, or use --no-launch")
+}
+
+pub fn review(project: &Path, output: &Path, timeout: u64, ui: Option<PathBuf>, no_launch: bool) -> Outcome {
+    let ui = match (ui, no_launch) {
+        (_, true) => None,
+        (Some(ui), false) => Some(ui),
+        (None, false) => return Err(no_ui()),
+    };
+    let session = start_session(project, output)?;
+    if let Some(ui) = ui {
+        let project = absolute(project)?;
+        if let Err(e) = launch(&ui, &project) {
+            let _ = expire_session(&project);
+            return Err(e);
+        }
+    }
+    wait_for(project, &session.id, timeout)
+}
+
+pub fn wait(project: &Path, timeout: u64) -> Outcome {
+    match read_session(project)? {
+        Some(s) if s.status == SessionStatus::Submitted => submitted(&s),
+        Some(s) => wait_for(project, &s.id, timeout),
+        None => Err(Failure::new("no_open_session", 4, "no review session on this project: start one with `editstudio review`")),
+    }
+}
+
+pub fn open(project: &Path, ui: Option<PathBuf>) -> Outcome {
+    load_project(project)?;
+    let ui = ui.ok_or_else(no_ui)?;
+    let project = absolute(project)?;
+    launch(&ui, &project)?;
+    Ok(json!({ "project": project, "ui": ui }))
+}
+
+pub fn export(project: &Path, output: &Path) -> Outcome {
+    must_not_exist(output)?;
+    let review = load_project(project)?;
+    let bundle = export_review(&review).map_err(not_exportable)?;
+    bundle.write_to(output).map_err(|e| Failure::io(e.to_string()))?;
+    let output = absolute(output)?;
+    Ok(json!({ "feedback": output.join("feedback.json"), "output": output, "files": bundle.files.len() + 1 }))
+}
+
+pub fn submit(project: &Path) -> Outcome {
+    let session = submit_session(project)?;
+    submitted(&session)
+}
+
+pub fn cancel(project: &Path) -> Outcome {
+    let session = cancel_session(project)?;
+    Ok(json!({ "status": "cancelled", "session": session.id }))
+}
+
+fn home() -> Option<PathBuf> {
+    std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(PathBuf::from)
+}
+
+pub fn doctor(ui: Option<PathBuf>) -> Outcome {
+    let skill = home().map(|h| h.join(".claude").join("skills").join("editstudio").join("SKILL.md"));
+    let monitors = xcap::Monitor::all().map(|m| m.len()).ok();
+    let ui_ok = ui.as_ref().is_some_and(|u| u.is_file() || which(u));
+    let mut problems = Vec::new();
+    if ui.is_none() {
+        problems.push("no review UI configured (EDITSTUDIO_UI): `review` needs --no-launch");
+    } else if !ui_ok {
+        problems.push("the configured review UI was not found");
+    }
+    if !skill.as_ref().is_some_and(|s| s.is_file()) {
+        problems.push("the editstudio skill is not installed for Claude Code");
+    }
+    if monitors.is_none() {
+        problems.push("screen capture is unavailable in this environment");
+    }
+    Ok(json!({
+        "version": env!("CARGO_PKG_VERSION"),
+        "executable": std::env::current_exe().ok(),
+        "ui": { "configured": ui, "found": ui_ok },
+        "skill": { "path": skill, "installed": skill.as_ref().is_some_and(|s| s.is_file()) },
+        "capture": { "available": monitors.is_some(), "monitors": monitors },
+        "problems": problems,
+    }))
+}
+
+/// Whether a bare program name resolves on PATH.
+fn which(program: &Path) -> bool {
+    if program.components().count() > 1 {
+        return false;
+    }
+    let exts: Vec<String> = if cfg!(windows) {
+        std::env::var("PATHEXT").unwrap_or(".EXE;.CMD;.BAT".into()).split(';').map(str::to_owned).collect()
+    } else {
+        vec![String::new()]
+    };
+    std::env::var_os("PATH").is_some_and(|paths| {
+        std::env::split_paths(&paths).any(|dir| {
+            exts.iter().any(|ext| {
+                let mut name = program.as_os_str().to_owned();
+                name.push(ext);
+                dir.join(name).is_file()
+            })
+        })
+    })
+}

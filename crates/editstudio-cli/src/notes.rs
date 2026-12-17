@@ -1,0 +1,323 @@
+//! Annotating from the command line: `note add|list|edit|remove` and `move`.
+//! The same operations a review UI performs, for scripts, tests and agents.
+
+use crate::out::{Failure, Outcome};
+use crate::rounds::page_index;
+use editstudio_core::follow::{aligned_rect, classify_parent, normalize_note_parents};
+use editstudio_core::layout::layout_choices;
+use editstudio_core::project::{load_project, save_project};
+use editstudio_core::review::MAX_COMMENT_CHARS;
+use editstudio_core::{Note, Page, ParentLink, ParentState, Point, Rect, RectF, Review, Shape, Target};
+use serde_json::{json, Value};
+use std::path::Path;
+
+/// What a new note points at.
+pub enum Spot {
+    Point(Point),
+    Rect(Rect),
+    /// The detected region under this point; `level` 1 is the smallest, each
+    /// step outwards is the next enclosing region (as the mouse wheel does).
+    RegionAt(Point, usize),
+    WholePage,
+}
+
+/// Answer to "does this box belong to the moved block it overlaps?".
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Ownership {
+    Ask,
+    Child,
+    Standalone,
+}
+
+fn comment(text: &str, required: bool) -> Result<String, Failure> {
+    let trimmed = text.trim();
+    if required && trimmed.is_empty() {
+        return Err(Failure::invalid("--comment must not be empty"));
+    }
+    if trimmed.chars().count() > MAX_COMMENT_CHARS {
+        return Err(Failure::invalid(format!("comments are limited to {MAX_COMMENT_CHARS} characters")));
+    }
+    Ok(trimmed.to_owned())
+}
+
+fn canvas(page: &Page) -> Rect {
+    Rect::new(0, 0, page.image.width() as i32, page.image.height() as i32)
+}
+
+fn rect_json(r: Rect) -> Value {
+    json!({ "x": r.x, "y": r.y, "w": r.w, "h": r.h })
+}
+
+/// The detected region under `at`, `level` steps out (1 = smallest).
+fn region_at(page: &Page, at: Point, level: usize) -> Result<(Rect, Target), Failure> {
+    let options: Vec<(Rect, Target)> = match &page.layout {
+        // With layout edits, regions are the layout's selectable groups where they are now.
+        Some(layout) => layout_choices(layout, at.x as f64 + 0.5, at.y as f64 + 0.5, false)
+            .into_iter()
+            .map(|c| (aligned_rect(c.bounds), Target { source: "layout".into(), ..Target::vision("layout-group", c.label) }))
+            .collect(),
+        None => {
+            // Smallest region first, each next one encloses the point too.
+            let mut levels: Vec<&editstudio_core::Candidate> = Vec::new();
+            for c in page.candidates.iter().filter(|c| c.bounds.contains(at)) {
+                if !levels.iter().any(|o| o.bounds == c.bounds) {
+                    levels.push(c);
+                }
+            }
+            levels.sort_by_key(|c| c.bounds.area());
+            levels.into_iter().map(|c| (c.bounds, c.target.clone())).collect()
+        }
+    };
+    if options.is_empty() {
+        return Err(Failure::not_found(format!("no detected region at {},{}: use --rect", at.x, at.y)));
+    }
+    let levels: Vec<Value> = options.iter().map(|(r, t)| json!({ "rect": rect_json(*r), "label": t.label })).collect();
+    options
+        .get(level.saturating_sub(1))
+        .cloned()
+        .ok_or_else(|| Failure::invalid(format!("only {} regions at that point", options.len())).with("levels", levels))
+}
+
+/// JSON for one note as listed: `n` is its on-screen number.
+fn note_json(page: &Page, index: usize) -> Value {
+    let note = &page.notes[index];
+    let mut v = json!({ "n": index + 1, "id": note.id });
+    let o = v.as_object_mut().unwrap();
+    let kind = match (note.movement_source.is_some(), note.shape) {
+        (true, _) => "move",
+        (_, Shape::Point { .. }) => "point",
+        (_, Shape::Rect { .. }) => "region",
+        (_, Shape::Global) => "page",
+    };
+    o.insert("kind".into(), kind.into());
+    match note.shape {
+        Shape::Point { at } => {
+            o.insert("at".into(), json!({ "x": at.x, "y": at.y }));
+        }
+        Shape::Rect { rect } => {
+            o.insert("rect".into(), rect_json(rect));
+        }
+        Shape::Global => {}
+    }
+    if let Some(source) = note.movement_source {
+        o.insert("from".into(), rect_json(aligned_rect(source)));
+    }
+    if !note.comment.is_empty() {
+        o.insert("comment".into(), note.comment.clone().into());
+    }
+    if note.target != Target::manual() {
+        o.insert("label".into(), note.target.label.clone().into());
+    }
+    if let Some(link) = note.parent {
+        let parent = page
+            .notes
+            .iter()
+            .position(|n| n.movement_source.is_some_and(|s| s == link.source))
+            .map(|i| i + 1);
+        let state = if link.state == ParentState::Child { "child" } else { "unconfirmed" };
+        o.insert("parent".into(), json!({ "state": state, "n": parent }));
+    }
+    v
+}
+
+/// Finds a note by id or unique id prefix (4+ characters), on one page or all.
+fn find_note(review: &Review, page: Option<&str>, id: &str) -> Result<(usize, usize), Failure> {
+    let pages: Vec<usize> = match page {
+        Some(p) => vec![page_index(review, Some(p))?],
+        None => (0..review.pages.len()).collect(),
+    };
+    let mut found = Vec::new();
+    for p in pages {
+        for (i, n) in review.pages[p].notes.iter().enumerate() {
+            if n.id == id {
+                return Ok((p, i));
+            }
+            if id.len() >= 4 && n.id.starts_with(id) {
+                found.push((p, i));
+            }
+        }
+    }
+    match found.as_slice() {
+        [one] => Ok(*one),
+        [] => Err(Failure::not_found(format!("no note {id:?}: see `editstudio note list`"))),
+        _ => Err(Failure::invalid(format!("{id:?} matches {} notes: use more characters", found.len()))),
+    }
+}
+
+/// `review-N` addresses the N-th review-level note.
+fn review_note_index(review: &Review, id: &str) -> Option<Result<usize, Failure>> {
+    let n = id.strip_prefix("review-")?;
+    Some(
+        n.parse::<usize>()
+            .ok()
+            .filter(|n| (1..=review.notes.len()).contains(n))
+            .map(|n| n - 1)
+            .ok_or_else(|| Failure::not_found(format!("no review note {id:?}"))),
+    )
+}
+
+pub fn add(project: &Path, page: Option<&str>, spot: Option<Spot>, text: &str, ownership: Ownership) -> Outcome {
+    let mut review = load_project(project)?;
+    let Some(spot) = spot else {
+        // Review-level note, about all pages.
+        let text = comment(text, true)?;
+        review.notes.push(text.clone());
+        save_project(&review, project)?;
+        return Ok(json!({ "note": { "id": format!("review-{}", review.notes.len()), "kind": "review", "comment": text } }));
+    };
+    let index = page_index(&review, page)?;
+    let page = &mut review.pages[index];
+    let text = comment(text, true)?;
+    let area = canvas(page);
+    let (shape, target) = match spot {
+        Spot::Point(at) => {
+            if !area.contains(at) {
+                return Err(Failure::invalid(format!("{},{} is outside the {}x{} page", at.x, at.y, area.w, area.h)));
+            }
+            (Shape::Point { at }, Target::manual())
+        }
+        Spot::Rect(rect) => {
+            let clipped = rect.intersect(&area);
+            if clipped.is_empty() {
+                return Err(Failure::invalid(format!("the rectangle is outside the {}x{} page", area.w, area.h)));
+            }
+            (Shape::Rect { rect: clipped }, Target::manual())
+        }
+        Spot::RegionAt(at, level) => {
+            let (rect, target) = region_at(page, at, level)?;
+            (Shape::Rect { rect }, target)
+        }
+        Spot::WholePage => (Shape::Global, Target::manual()),
+    };
+    let mut note = Note { target, ..Note::new(shape, text) };
+    if let Shape::Rect { rect } = shape {
+        match (classify_parent(rect, page.layout.as_ref()), ownership) {
+            (Some(link), Ownership::Child) => note.parent = Some(ParentLink { state: ParentState::Child, ..link }),
+            (Some(link), Ownership::Ask) if link.state == ParentState::Child => note.parent = Some(link),
+            (Some(_), Ownership::Ask) => {
+                return Err(Failure::new(
+                    "parent_unconfirmed",
+                    2,
+                    "the box partly overlaps a moved block: pass --child if it belongs to that block, or --standalone",
+                ))
+            }
+            (Some(_), Ownership::Standalone) => {}
+            (None, Ownership::Child) => return Err(Failure::invalid("--child: the box overlaps no moved block")),
+            (None, _) => {}
+        }
+    }
+    let id = note.id.clone();
+    page.notes.push(note);
+    normalize_note_parents(&mut page.notes, page.layout.as_ref());
+    let position = page.notes.iter().position(|n| n.id == id).expect("just added");
+    let listed = note_json(page, position);
+    let page_id = page.id.clone();
+    save_project(&review, project)?;
+    Ok(json!({ "page": page_id, "note": listed }))
+}
+
+pub fn list(project: &Path, page: Option<&str>) -> Outcome {
+    let review = load_project(project)?;
+    let indices: Vec<usize> = match page {
+        Some(p) => vec![page_index(&review, Some(p))?],
+        None => (0..review.pages.len()).collect(),
+    };
+    let pages: Vec<Value> = indices
+        .iter()
+        .map(|&p| {
+            let page = &review.pages[p];
+            let notes: Vec<Value> = (0..page.notes.len()).map(|i| note_json(page, i)).collect();
+            json!({ "id": page.id, "title": page.title, "notes": notes })
+        })
+        .collect();
+    let review_notes: Vec<Value> = review
+        .notes
+        .iter()
+        .enumerate()
+        .map(|(i, text)| json!({ "id": format!("review-{}", i + 1), "comment": text }))
+        .collect();
+    Ok(json!({ "reviewNotes": review_notes, "pages": pages }))
+}
+
+pub fn edit(project: &Path, page: Option<&str>, id: &str, text: &str) -> Outcome {
+    let mut review = load_project(project)?;
+    if let Some(index) = review_note_index(&review, id) {
+        let index = index?;
+        review.notes[index] = comment(text, true)?;
+        save_project(&review, project)?;
+        return Ok(json!({ "note": { "id": id, "kind": "review", "comment": review.notes[index] } }));
+    }
+    let (p, i) = find_note(&review, page, id)?;
+    let note = &mut review.pages[p].notes[i];
+    // A move may have no words; every other note needs some.
+    note.comment = comment(text, note.movement_source.is_none())?;
+    note.updated_at = editstudio_core::note::timestamp();
+    let listed = note_json(&review.pages[p], i);
+    let page_id = review.pages[p].id.clone();
+    save_project(&review, project)?;
+    Ok(json!({ "page": page_id, "note": listed }))
+}
+
+pub fn remove(project: &Path, page: Option<&str>, id: &str) -> Outcome {
+    let mut review = load_project(project)?;
+    if let Some(index) = review_note_index(&review, id) {
+        let removed = review.notes.remove(index?);
+        save_project(&review, project)?;
+        return Ok(json!({ "removed": id, "comment": removed }));
+    }
+    let (p, i) = find_note(&review, page, id)?;
+    let note_id = review.pages[p].notes[i].id.clone();
+    let was_move = review.pages[p].notes[i].movement_source.is_some();
+    review.pages[p].remove_note(&note_id)?;
+    let page_id = review.pages[p].id.clone();
+    let remaining = review.pages[p].notes.len();
+    save_project(&review, project)?;
+    Ok(json!({ "page": page_id, "removed": note_id, "blockReturned": was_move, "notes": remaining }))
+}
+
+pub enum Source {
+    Rect(Rect),
+    RegionAt(Point, usize),
+}
+
+pub enum Destination {
+    Rect(Rect),
+    By(Point, Option<f64>),
+}
+
+pub fn move_block(project: &Path, page: Option<&str>, from: Source, to: Destination, text: &str) -> Outcome {
+    let mut review = load_project(project)?;
+    let index = page_index(&review, page)?;
+    let page = &mut review.pages[index];
+    let text = comment(text, false)?;
+    let (from, label) = match from {
+        Source::Rect(r) => (r, "Manual region".to_owned()),
+        Source::RegionAt(at, level) => {
+            let (r, t) = region_at(page, at, level)?;
+            (r, t.label)
+        }
+    };
+    let area = canvas(page);
+    if from.intersect(&area) != from || from.is_empty() {
+        return Err(Failure::invalid(format!("--from must lie inside the {}x{} page", area.w, area.h)));
+    }
+    let to = match to {
+        Destination::Rect(r) => RectF::from(r),
+        Destination::By(d, scale) => {
+            let s = scale.unwrap_or(1.0);
+            if !(s.is_finite() && s > 0.0) {
+                return Err(Failure::invalid("--scale must be a positive number"));
+            }
+            RectF::new((from.x + d.x) as f64, (from.y + d.y) as f64, from.w as f64 * s, from.h as f64 * s)
+        }
+    };
+    if !(to.w > 0.0 && to.h > 0.0) {
+        return Err(Failure::invalid("the destination must have a positive size"));
+    }
+    let note_id = page.move_region(RectF::from(from), to, &label, &text)?;
+    let position = page.notes.iter().position(|n| n.id == note_id).expect("movement note exists");
+    let listed = note_json(page, position);
+    let page_id = page.id.clone();
+    save_project(&review, project)?;
+    Ok(json!({ "page": page_id, "note": listed }))
+}

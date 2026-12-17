@@ -185,7 +185,7 @@ fn ui_launch_and_export_errors() {
     // Existing outputs are never overwritten.
     std::fs::create_dir_all(dir.path("exists")).unwrap();
     let (code, json) = run(&[&"export", &project, &"--output", &dir.path("exists")]);
-    assert_eq!((code, json["error"]["code"].as_str()), (5, Some("io_error")));
+    assert_eq!((code, json["error"]["code"].as_str()), (5, Some("output_exists")));
     let (code, _) = run(&[&"new", &project, &"--page", &dir.path("home.png")]);
     assert_eq!(code, 5);
     let (code, json) = run(&[&"add", &project, &dir.path("home.png"), &"--id", &"../x"]);
@@ -203,4 +203,104 @@ fn detect_reports_regions() {
         r["rect"] == serde_json::json!({ "x": 20, "y": 20, "w": 120, "h": 40 }) && r["method"] == "color-region"
     });
     assert!(has_banner, "{json}");
+}
+
+#[test]
+fn argument_errors_are_json_too() {
+    let (code, out) = run(&[&"note", &"add", &"p", &"--at", &"1", &"--comment", &"x"]);
+    assert_eq!((code, out["ok"].as_bool(), out["command"].as_str()), (2, Some(false), Some("note add")));
+    assert_eq!(out["error"]["code"], "invalid_arguments");
+    assert!(out["error"]["message"].as_str().unwrap().contains("--at"));
+    let (code, out) = run(&[&"no-such-command"]);
+    assert_eq!((code, out["error"]["code"].as_str()), (2, Some("invalid_arguments")));
+    // --help stays text for people.
+    let help = cli().arg("--help").output().unwrap();
+    assert!(help.status.success() && String::from_utf8_lossy(&help.stdout).contains("A review round"));
+    // --pretty indents the same object.
+    let out = cli().args(["status", "missing-project", "--pretty"]).output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.lines().count() > 1);
+    let value: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!((out.status.code(), value["error"]["code"].as_str()), (Some(5), Some("project_not_found")));
+}
+
+#[test]
+fn annotate_and_move_from_the_command_line() {
+    let dir = Dir::new("annotate");
+    let (home, about) = (dir.path("home.png"), dir.path("about.png"));
+    screenshot(&home, 30);
+    screenshot(&about, 90);
+    let p = dir.path("p");
+    let (code, out) = run(&[&"new", &p, &"--page", &home, &"--page", &format!("info={}#About", about.display())]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(out["pages"][1]["title"], "About");
+
+    // Several pages: the page must be named.
+    let (code, out) = run(&[&"note", &"add", &p, &"--at", &"5,5", &"--comment", &"x"]);
+    assert_eq!((code, out["error"]["pages"].as_array().map(Vec::len)), (2, Some(2)));
+    let note = |args: &[&dyn AsRef<std::ffi::OsStr>]| {
+        let mut all: Vec<&dyn AsRef<std::ffi::OsStr>> = vec![&"note", &"add", &p, &"--page", &"home"];
+        all.extend_from_slice(args);
+        run(&all)
+    };
+    assert_eq!(note(&[&"--at", &"10,150", &"--comment", &"Spacing"]).1["note"]["n"], 1);
+    let (code, out) = note(&[&"--region-at", &"50,40", &"--comment", &"Bluer"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(out["note"]["rect"], serde_json::json!({ "x": 20, "y": 20, "w": 120, "h": 40 }));
+    assert_eq!(note(&[&"--whole-page", &"--comment", &"Too dense"]).1["note"]["kind"], "page");
+    assert_eq!(note(&[&"--at", &"999,5", &"--comment", &"x"]).0, 2);
+    assert_eq!(note(&[&"--at", &"5,5", &"--comment", &"  "]).0, 2);
+    let (code, out) = run(&[&"note", &"add", &p, &"--review", &"--comment", &"Everywhere"]);
+    assert_eq!((code, out["note"]["id"].as_str()), (0, Some("review-1")));
+
+    // Move the detected block 100px right and 50% larger; the region note follows it.
+    let (code, out) = run(&[
+        &"move", &p, &"--page", &"home", &"--region-at", &"50,40", &"--by", &"-10,60", &"--scale", &"1.5",
+        &"--comment", &"Lower",
+    ]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(out["note"]["kind"], "move");
+    assert_eq!(out["note"]["from"], serde_json::json!({ "x": 20, "y": 20, "w": 120, "h": 40 }));
+    assert_eq!(out["note"]["rect"], serde_json::json!({ "x": 10, "y": 80, "w": 180, "h": 60 }));
+    let move_id = out["note"]["id"].as_str().unwrap().to_owned();
+    let (_, list) = run(&[&"note", &"list", &p, &"--page", &"home"]);
+    let notes = list["pages"][0]["notes"].as_array().unwrap().clone();
+    assert_eq!(notes[1]["rect"], serde_json::json!({ "x": 10, "y": 80, "w": 180, "h": 60 }));
+
+    // A box half over the moved block needs an answer.
+    let (code, out) = note(&[&"--rect", &"150,70,80,40", &"--comment", &"Edge"]);
+    assert_eq!((code, out["error"]["code"].as_str()), (2, Some("parent_unconfirmed")));
+    let (code, out) = note(&[&"--rect", &"150,70,80,40", &"--comment", &"Edge", &"--child"]);
+    assert_eq!((code, out["note"]["parent"]["state"].as_str()), (0, Some("child")));
+
+    // Edit by id prefix, then export: the move carries its nested child.
+    let (code, _) = run(&[&"note", &"edit", &p, &&move_id[..6], &"--comment", &"Lower and larger"]);
+    assert_eq!(code, 0);
+    let (code, out) = run(&[&"export", &p, &"--output", &dir.path("round")]);
+    assert_eq!(code, 0, "{out}");
+    let feedback: Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.path("round").join("feedback.json")).unwrap()).unwrap();
+    assert_eq!(feedback["notes"], serde_json::json!(["Everywhere"]));
+    let items = feedback["pages"][0]["items"].as_array().unwrap();
+    let mv = items.iter().find(|i| i["kind"] == "move").unwrap();
+    assert_eq!((mv["comment"].as_str(), &mv["scale"]), (Some("Lower and larger"), &serde_json::json!({ "x": 1.5, "y": 1.5 })));
+    assert_eq!(mv["items"][0]["comment"], "Edge");
+    assert!(dir.path("round").join("pages/home/result.png").exists());
+
+    // Removing the move puts the block back, and the region note with it.
+    let (code, out) = run(&[&"note", &"remove", &p, &move_id]);
+    assert_eq!((code, out["blockReturned"].as_bool()), (0, Some(true)));
+    let (_, list) = run(&[&"note", &"list", &p, &"--page", &"home"]);
+    let notes = list["pages"][0]["notes"].as_array().unwrap();
+    assert_eq!(notes[1]["rect"], serde_json::json!({ "x": 20, "y": 20, "w": 120, "h": 40 }));
+    assert!(notes.iter().all(|n| n["kind"] != "move"));
+    assert_eq!(run(&[&"note", &"remove", &p, &"review-1"]).0, 0);
+    assert_eq!(run(&[&"note", &"remove", &p, &"review-1"]).0, 2);
+
+    // Pages: insert after, and the last page stays.
+    let (code, out) = run(&[&"add", &p, &home, &"--id", &"extra", &"--after", &"home"]);
+    assert_eq!((code, out["position"].as_u64()), (0, Some(2)));
+    assert_eq!(run(&[&"remove", &p, &"extra"]).0, 0);
+    assert_eq!(run(&[&"remove", &p, &"info"]).0, 0);
+    assert_eq!(run(&[&"remove", &p, &"home"]).0, 2);
 }
