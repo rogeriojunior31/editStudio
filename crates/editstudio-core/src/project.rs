@@ -195,10 +195,14 @@ fn check_page(page: &Page) -> Result<(), ProjectError> {
         if note.comment.chars().count() > MAX_COMMENT_CHARS {
             return invalid(format!("note {} is too long", note.id));
         }
-        let inside = match note.shape {
+        let inside = match &note.shape {
             Shape::Global => true,
-            Shape::Point { at } => canvas.contains(at),
-            Shape::Rect { rect } => !rect.is_empty() && rect.intersect(&canvas) == rect,
+            Shape::Point { at } => canvas.contains(*at),
+            Shape::Rect { rect } => !rect.is_empty() && rect.intersect(&canvas) == *rect,
+            Shape::Arrow { from, to } => canvas.contains(*from) && canvas.contains(*to) && from != to,
+            Shape::Stroke { points } => {
+                (2..=crate::MAX_STROKE_POINTS).contains(&points.len()) && points.iter().all(|p| canvas.contains(*p))
+            }
         };
         if !inside {
             return invalid(format!("note {} lies outside its page", note.id));

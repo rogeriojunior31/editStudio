@@ -184,8 +184,8 @@ enum Command {
 
 #[derive(Subcommand)]
 enum NoteCommand {
-    /// Add a note: a point, a box, a detected region, the whole page, or the whole review.
-    #[command(group(ArgGroup::new("spot").required(true).args(["at", "rect", "region_at", "whole_page", "review"])))]
+    /// Add a note: a point, a box, a detected region, an arrow, a freehand line, the whole page, or the whole review.
+    #[command(group(ArgGroup::new("spot").required(true).args(["at", "rect", "region_at", "arrow", "stroke", "whole_page", "review"])))]
     Add {
         project: PathBuf,
         #[command(flatten)]
@@ -202,6 +202,12 @@ enum NoteCommand {
         /// With --region-at: 1 = smallest region, 2 = the next enclosing one...
         #[arg(long, default_value_t = 1, requires = "region_at")]
         level: usize,
+        /// An arrow from X1,Y1 to X2,Y2 ("this goes there").
+        #[arg(long, value_name = "X1,Y1,X2,Y2", value_parser = parse_arrow)]
+        arrow: Option<(Point, Point)>,
+        /// A freehand line through points: "X,Y;X,Y;..." (circling, crossing out).
+        #[arg(long, value_name = "X,Y;X,Y;...", value_parser = parse_stroke)]
+        stroke: Option<StrokeArg>,
         /// About the whole page.
         #[arg(long)]
         whole_page: bool,
@@ -271,6 +277,23 @@ fn numbers<const N: usize>(text: &str) -> Result<[i32; N], String> {
 fn parse_point(text: &str) -> Result<Point, String> {
     let [x, y] = numbers::<2>(text)?;
     Ok(Point::new(x, y))
+}
+
+fn parse_arrow(text: &str) -> Result<(Point, Point), String> {
+    let [x1, y1, x2, y2] = numbers::<4>(text)?;
+    Ok((Point::new(x1, y1), Point::new(x2, y2)))
+}
+
+/// `--stroke` points (a wrapper: clap would read a bare `Vec` as repeated flags).
+#[derive(Clone)]
+struct StrokeArg(Vec<Point>);
+
+fn parse_stroke(text: &str) -> Result<StrokeArg, String> {
+    let points = text.split(';').filter(|p| !p.trim().is_empty()).map(parse_point).collect::<Result<Vec<_>, _>>()?;
+    if points.len() < 2 {
+        return Err("a stroke needs at least two points: X,Y;X,Y".into());
+    }
+    Ok(StrokeArg(points))
 }
 
 fn parse_rect(text: &str) -> Result<Rect, String> {
@@ -376,13 +399,21 @@ fn run(command: Command) -> (String, Outcome) {
 fn run_note(command: NoteCommand) -> (String, Outcome) {
     use NoteCommand as N;
     let (name, result) = match command {
-        N::Add { project, page, at, rect, region_at, level, whole_page, review, comment, child, standalone } => {
-            let spot = match (at, rect, region_at, whole_page, review) {
-                (Some(p), ..) => Some(notes::Spot::Point(p)),
-                (_, Some(r), ..) => Some(notes::Spot::Rect(r)),
-                (_, _, Some(p), ..) => Some(notes::Spot::RegionAt(p, level)),
-                (_, _, _, true, _) => Some(notes::Spot::WholePage),
-                _ => None,
+        N::Add { project, page, at, rect, region_at, level, arrow, stroke, whole_page, review, comment, child, standalone } => {
+            let spot = if let Some(p) = at {
+                Some(notes::Spot::Point(p))
+            } else if let Some(r) = rect {
+                Some(notes::Spot::Rect(r))
+            } else if let Some(p) = region_at {
+                Some(notes::Spot::RegionAt(p, level))
+            } else if let Some((from, to)) = arrow {
+                Some(notes::Spot::Arrow(from, to))
+            } else if let Some(StrokeArg(points)) = stroke {
+                Some(notes::Spot::Stroke(points))
+            } else if whole_page {
+                Some(notes::Spot::WholePage)
+            } else {
+                None
             };
             let ownership = match (child, standalone) {
                 (true, _) => notes::Ownership::Child,

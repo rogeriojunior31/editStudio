@@ -19,6 +19,10 @@ pub enum Spot {
     /// step outwards is the next enclosing region (as the mouse wheel does).
     RegionAt(Point, usize),
     WholePage,
+    /// From the first point to the second.
+    Arrow(Point, Point),
+    /// A freehand line through these points.
+    Stroke(Vec<Point>),
 }
 
 /// Answer to "does this box belong to the moved block it overlaps?".
@@ -78,26 +82,57 @@ fn region_at(page: &Page, at: Point, level: usize) -> Result<(Rect, Target), Fai
         .ok_or_else(|| Failure::invalid(format!("only {} regions at that point", options.len())).with("levels", levels))
 }
 
+/// A freehand line kept on the page, without repeated points, and thinned to
+/// at most `MAX_STROKE_POINTS` (a mouse sends many more than a line needs).
+fn simplify_stroke(points: &[Point], area: Rect) -> Vec<Point> {
+    let clamp = |p: &Point| Point::new(p.x.clamp(area.x, area.right() - 1), p.y.clamp(area.y, area.bottom() - 1));
+    let mut kept: Vec<Point> = Vec::with_capacity(points.len());
+    for p in points.iter().map(clamp) {
+        if kept.last() != Some(&p) {
+            kept.push(p);
+        }
+    }
+    let max = editstudio_core::MAX_STROKE_POINTS;
+    if kept.len() > max {
+        let step = kept.len() as f64 / (max - 1) as f64;
+        let last = *kept.last().expect("non-empty");
+        kept = (0..max - 1).map(|i| kept[(i as f64 * step) as usize]).chain(std::iter::once(last)).collect();
+    }
+    kept
+}
+
 /// JSON for one note as listed: `n` is its on-screen number.
 pub fn note_json(page: &Page, index: usize) -> Value {
     let note = &page.notes[index];
     let mut v = json!({ "n": index + 1, "id": note.id });
     let o = v.as_object_mut().unwrap();
-    let kind = match (note.movement_source.is_some(), note.shape) {
+    let kind = match (note.movement_source.is_some(), &note.shape) {
         (true, _) => "move",
         (_, Shape::Point { .. }) => "point",
         (_, Shape::Rect { .. }) => "region",
         (_, Shape::Global) => "page",
+        (_, Shape::Arrow { .. }) => "arrow",
+        (_, Shape::Stroke { .. }) => "stroke",
     };
     o.insert("kind".into(), kind.into());
-    match note.shape {
+    match &note.shape {
         Shape::Point { at } => {
             o.insert("at".into(), json!({ "x": at.x, "y": at.y }));
         }
         Shape::Rect { rect } => {
-            o.insert("rect".into(), rect_json(rect));
+            o.insert("rect".into(), rect_json(*rect));
         }
         Shape::Global => {}
+        Shape::Arrow { from, to } => {
+            o.insert("from".into(), json!({ "x": from.x, "y": from.y }));
+            o.insert("to".into(), json!({ "x": to.x, "y": to.y }));
+        }
+        Shape::Stroke { points } => {
+            o.insert("points".into(), json!(points.iter().map(|p| [p.x, p.y]).collect::<Vec<_>>()));
+        }
+    }
+    if let (Shape::Arrow { .. } | Shape::Stroke { .. }, Some(bounds)) = (&note.shape, note.shape.bounds()) {
+        o.insert("rect".into(), rect_json(bounds));
     }
     if let Some(source) = note.movement_source {
         o.insert("from".into(), rect_json(aligned_rect(source)));
@@ -220,9 +255,26 @@ pub fn add(review: &mut Review, page: Option<&str>, spot: Option<Spot>, text: &s
             (Shape::Rect { rect }, target)
         }
         Spot::WholePage => (Shape::Global, Target::manual()),
+        Spot::Arrow(from, to) => {
+            if !area.contains(from) || !area.contains(to) {
+                return Err(Failure::invalid(format!("the arrow leaves the {}x{} page", area.w, area.h)));
+            }
+            if from == to {
+                return Err(Failure::invalid("the arrow starts and ends on the same pixel"));
+            }
+            (Shape::Arrow { from, to }, Target::manual())
+        }
+        Spot::Stroke(points) => {
+            let points = simplify_stroke(&points, area);
+            if points.len() < 2 {
+                return Err(Failure::invalid("a stroke needs at least two points on the page"));
+            }
+            (Shape::Stroke { points }, Target::manual())
+        }
     };
+    let rect_shape = if let Shape::Rect { rect } = shape { Some(rect) } else { None };
     let mut note = Note { target, ..Note::new(shape, text) };
-    if let Shape::Rect { rect } = shape {
+    if let Some(rect) = rect_shape {
         match (classify_parent(rect, page.layout.as_ref()), ownership) {
             (Some(link), Ownership::Child) => note.parent = Some(ParentLink { state: ParentState::Child, ..link }),
             (Some(link), Ownership::Ask) if link.state == ParentState::Child => note.parent = Some(link),

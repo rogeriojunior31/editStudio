@@ -225,7 +225,7 @@ fn page_items(page: &Page) -> Vec<Value> {
             items.push(Value::Object(item));
             continue;
         }
-        match note.shape {
+        match &note.shape {
             Shape::Global => {
                 item.insert("kind".into(), json!("page"));
             }
@@ -235,17 +235,29 @@ fn page_items(page: &Page) -> Vec<Value> {
             }
             Shape::Rect { rect } => {
                 item.insert("kind".into(), json!("region"));
-                item.insert("rect".into(), int_rect_json(rect));
+                item.insert("rect".into(), int_rect_json(*rect));
             }
+            Shape::Arrow { from, to } => {
+                item.insert("kind".into(), json!("arrow"));
+                item.insert("from".into(), json!({ "x": from.x, "y": from.y }));
+                item.insert("to".into(), json!({ "x": to.x, "y": to.y }));
+            }
+            Shape::Stroke { points } => {
+                item.insert("kind".into(), json!("stroke"));
+                item.insert("points".into(), json!(points.iter().map(|p| [p.x, p.y]).collect::<Vec<_>>()));
+            }
+        }
+        if let (Shape::Arrow { .. } | Shape::Stroke { .. }, Some(bounds)) = (&note.shape, note.shape.bounds()) {
+            item.insert("rect".into(), int_rect_json(bounds));
         }
         common(&mut item, note);
         // A confirmed child sits inside its move's item, with original coordinates.
         let parent = note.parent.filter(|p| p.state == ParentState::Child).and_then(|p| {
             open_moves.iter().find(|(source, ..)| same_movement_rect(*source, p.source)).copied()
         });
-        match (parent, note.shape) {
+        match (parent, &note.shape) {
             (Some((_, index, from, to)), Shape::Rect { rect }) => {
-                item.insert("original".into(), rect_json(through_move(rect, from, to)));
+                item.insert("original".into(), rect_json(through_move(*rect, from, to)));
                 let children = items[index]
                     .as_object_mut()
                     .expect("move items are objects")

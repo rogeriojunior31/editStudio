@@ -375,3 +375,49 @@ fn review_finds_the_app_installed_beside_the_command() {
     assert_eq!(json["ui"]["source"], "installed");
     assert_eq!(json["ui"]["path"].as_str().map(std::path::PathBuf::from), Some(app));
 }
+
+#[test]
+fn arrows_and_strokes_follow_moved_blocks_into_the_feedback() {
+    let dir = Dir::new("lines");
+    let home = dir.path("home.png");
+    screenshot(&home, 30);
+    let p = dir.path("p");
+    assert_eq!(run(&[&"new", &p, &"--page", &home]).0, 0);
+    let note = |args: &[&dyn AsRef<std::ffi::OsStr>]| {
+        let mut all: Vec<&dyn AsRef<std::ffi::OsStr>> = vec![&"note", &"add", &p];
+        all.extend_from_slice(args);
+        run(&all)
+    };
+
+    // The arrow starts on the detected block (20,20 120x40) and points at empty space.
+    let (code, out) = note(&[&"--arrow", &"50,40,200,150", &"--comment", &"Goes here"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(out["note"]["kind"], "arrow");
+    assert_eq!(out["note"]["rect"], serde_json::json!({ "x": 50, "y": 40, "w": 151, "h": 111 }));
+    let (code, out) = note(&[&"--stroke", &"10,10;150,10;150,70;10,70;10,10", &"--comment", &"Too heavy"]);
+    assert_eq!((code, out["note"]["points"].as_array().map(Vec::len)), (0, Some(5)), "{out}");
+    // Lines stay on the page; a point is not a line.
+    assert_eq!(note(&[&"--arrow", &"5,5,5,5", &"--comment", &"x"]).0, 2);
+    assert_eq!(note(&[&"--arrow", &"5,5,9999,5", &"--comment", &"x"]).0, 2);
+    assert_eq!(note(&[&"--stroke", &"5,5", &"--comment", &"x"]).0, 2);
+
+    // Moving the block carries the arrow's start with it; its end stays.
+    let (code, out) = run(&[&"move", &p, &"--region-at", &"50,40", &"--by", &"10,60"]);
+    assert_eq!(code, 0, "{out}");
+    let (_, list) = run(&[&"note", &"list", &p]);
+    let arrow = &list["pages"][0]["notes"][0];
+    assert_eq!((&arrow["from"], &arrow["to"]), (&serde_json::json!({ "x": 60, "y": 100 }), &serde_json::json!({ "x": 200, "y": 150 })));
+
+    let (code, out) = run(&[&"export", &p, &"--output", &dir.path("round")]);
+    assert_eq!(code, 0, "{out}");
+    let feedback: Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.path("round").join("feedback.json")).unwrap()).unwrap();
+    let items = feedback["pages"][0]["items"].as_array().unwrap();
+    let arrow = items.iter().find(|i| i["kind"] == "arrow").unwrap();
+    assert_eq!(arrow["from"], serde_json::json!({ "x": 60, "y": 100 }));
+    let stroke = items.iter().find(|i| i["kind"] == "stroke").unwrap();
+    assert_eq!(stroke["points"][1], serde_json::json!([150, 10]));
+    for item in [arrow, stroke] {
+        assert!(dir.path("round").join(item["crop"].as_str().unwrap()).exists(), "{item}");
+    }
+}

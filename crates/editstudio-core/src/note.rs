@@ -34,7 +34,7 @@ pub struct ParentLink {
 }
 
 /// What an annotation marks.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Shape {
     /// A single pixel.
@@ -43,6 +43,40 @@ pub enum Shape {
     Rect { rect: Rect },
     /// The whole page, no location.
     Global,
+    /// From one spot to another ("this goes there").
+    Arrow { from: Point, to: Point },
+    /// A freehand line: circling, crossing out, underlining.
+    Stroke { points: Vec<Point> },
+}
+
+/// Most points a freehand line keeps.
+pub const MAX_STROKE_POINTS: usize = 2000;
+
+impl Shape {
+    /// The points that place this shape on the page (none for the whole page).
+    pub fn points(&self) -> Vec<Point> {
+        match self {
+            Shape::Point { at } => vec![*at],
+            Shape::Rect { rect } => vec![Point::new(rect.x, rect.y), Point::new(rect.right(), rect.bottom())],
+            Shape::Global => vec![],
+            Shape::Arrow { from, to } => vec![*from, *to],
+            Shape::Stroke { points } => points.clone(),
+        }
+    }
+
+    /// The smallest box around the shape's points (a pixel wide at least).
+    pub fn bounds(&self) -> Option<Rect> {
+        if let Shape::Rect { rect } = self {
+            return Some(*rect);
+        }
+        let points = self.points();
+        let first = points.first()?;
+        let (mut x0, mut y0, mut x1, mut y1) = (first.x, first.y, first.x, first.y);
+        for p in &points {
+            (x0, y0, x1, y1) = (x0.min(p.x), y0.min(p.y), x1.max(p.x), y1.max(p.y));
+        }
+        Some(Rect::new(x0, y0, x1 - x0 + 1, y1 - y0 + 1))
+    }
 }
 
 /// One annotation on a page.
@@ -90,6 +124,14 @@ impl Note {
 
     pub fn global(comment: impl Into<String>) -> Self {
         Self::new(Shape::Global, comment)
+    }
+
+    pub fn arrow(from: Point, to: Point, comment: impl Into<String>) -> Self {
+        Self::new(Shape::Arrow { from, to }, comment)
+    }
+
+    pub fn stroke(points: Vec<Point>, comment: impl Into<String>) -> Self {
+        Self::new(Shape::Stroke { points }, comment)
     }
 }
 

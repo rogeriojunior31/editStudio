@@ -335,20 +335,31 @@ pub fn remap_notes(notes: &[Note], before: &LayoutState, after: &LayoutState) ->
                 continue;
             }
         }
-        match note.shape {
+        // Ids can change during a manual cut: match the original pixels.
+        let follow = |at: Point| -> Option<Point> {
+            let (px, py) = (at.x as f64, at.y as f64);
+            let it = ordered.iter().find(|p| p.destination.contains_point(px, py))?;
+            let (sx, sy) = source_point(it, px, py);
+            let parts = corr.get(&it.id).map(Vec::as_slice).unwrap_or_default();
+            let piece = parts.iter().find(|p| p.source.contains_point(sx, sy))?;
+            let (dx, dy) = note_transform(it, piece).map(px, py);
+            Some(Point::new(clampi(round(dx), 0, width - 1), clampi(round(dy), 0, height - 1)))
+        };
+        match note.shape.clone() {
             Shape::Point { at } => {
-                let (px, py) = (at.x as f64, at.y as f64);
-                // Ids can change during a manual cut: match the original pixels.
-                if let Some(it) = ordered.iter().find(|p| p.destination.contains_point(px, py)) {
-                    let (sx, sy) = source_point(it, px, py);
-                    let parts = corr.get(&it.id).map(Vec::as_slice).unwrap_or_default();
-                    if let Some(piece) = parts.iter().find(|p| p.source.contains_point(sx, sy)) {
-                        let (dx, dy) = note_transform(it, piece).map(px, py);
-                        note.shape = Shape::Point {
-                            at: Point::new(clampi(round(dx), 0, width - 1), clampi(round(dy), 0, height - 1)),
-                        };
-                    }
+                if let Some(at) = follow(at) {
+                    note.shape = Shape::Point { at };
                 }
+            }
+            // Each end follows the content it sits on.
+            Shape::Arrow { from, to } => {
+                let (from, to) = (follow(from).unwrap_or(from), follow(to).unwrap_or(to));
+                if from != to {
+                    note.shape = Shape::Arrow { from, to };
+                }
+            }
+            Shape::Stroke { points } => {
+                note.shape = Shape::Stroke { points: points.iter().map(|p| follow(*p).unwrap_or(*p)).collect() };
             }
             Shape::Rect { rect } => {
                 if let Some(t) = rectangle_note_transform(RectF::from(rect), &ordered, &corr) {
@@ -479,7 +490,7 @@ pub fn classify_parent(rect: Rect, layout: Option<&LayoutState>) -> Option<Paren
 pub fn group_child_notes(notes: &mut Vec<Note>) {
     let mut parents: HashMap<(i32, i32, i32, i32), usize> = HashMap::new();
     for (i, note) in notes.iter().enumerate() {
-        if let (Some(ms), Shape::Rect { .. }) = (note.movement_source, note.shape) {
+        if let (Some(ms), Shape::Rect { .. }) = (note.movement_source, &note.shape) {
             parents.entry(note_source_key(ms)).or_insert(i);
         }
     }
