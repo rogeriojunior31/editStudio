@@ -330,6 +330,19 @@ enum Command {
     },
     /// Monitors and windows that `capture` can take.
     Windows,
+    /// Make this installation ready for agents: put `editstudio` on the user's PATH and the
+    /// agent skill where Claude Code finds it (the installer runs this). --remove undoes both.
+    Setup {
+        /// Undo: take the folder off PATH and remove the skill.
+        #[arg(long)]
+        remove: bool,
+        /// Leave PATH alone.
+        #[arg(long)]
+        no_path: bool,
+        /// Leave the skill alone.
+        #[arg(long)]
+        no_skill: bool,
+    },
     /// Check the installation: review UI, agent skill, screen capture.
     Doctor {
         #[command(flatten)]
@@ -662,6 +675,7 @@ fn run(command: Command) -> (String, Outcome) {
             ("capture", subject.and_then(|subject| capture::capture(subject, crop, &output, overwrite)))
         }
         C::Windows => ("windows", capture::windows()),
+        C::Setup { remove, no_path, no_skill } => ("setup", editstudio_cli::setup::setup(remove, !no_path, !no_skill)),
         C::Doctor { ui } => ("doctor", rounds::doctor(ui.ui)),
     };
     (name.to_owned(), result)

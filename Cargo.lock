@@ -1071,6 +1071,7 @@ dependencies = [
  "image",
  "serde_json",
  "tungstenite",
+ "windows",
  "xcap",
 ]
 
