@@ -22,9 +22,9 @@
 <p align="center"><b>English</b> · <a href="README.pt-BR.md">Português (Brasil)</a></p>
 
 <p align="center">
-  <img src="docs/images/review.png" width="960" alt="The editStudio review window: a dashboard screenshot with six numbered notes (regions, a point, a drawing, an arrow and a moved block), the pages of the review on the left and the notes on the right">
+  <img src="docs/images/round.gif" width="960" alt="A review round in editStudio: a box around the churn card with a comment, a point on the Export button, a circle drawn around a spike in the chart, the date filter dragged next to the title, Finish & send to AI, then the next round compared with a before/after slider">
 </p>
-<p align="center"><sub>The agent opened a review of the dashboard it built, on desktop and mobile. You leave notes, click <b>Finish & send to AI</b>, and it carries on.</sub></p>
+<p align="center"><sub>↑ The agent opens a review of the dashboard it built → you box, point, circle and drag → <b>Finish & send to AI</b> → the agent fixes it and brings it back → you compare before and after</sub></p>
 
 ## Why
 
@@ -65,6 +65,10 @@ The [agent skill](skills/editstudio/SKILL.md) teaches Claude Code (or any agent 
 | **Arrow** | `A` | "From here to there". |
 | **Draw** | `D` | Circle the thing, freehand. |
 | **Move block** | `M` | Drag or resize part of the page to where it should be. The move itself is the request, with both rectangles in the feedback. |
+
+<p align="center">
+  <img src="docs/images/review.png" width="860" alt="The editStudio review window: a dashboard screenshot with six numbered notes (regions, a point, a drawing, an arrow and a moved block), the pages of the review on the left and the notes on the right">
+</p>
 
 Plus page notes, review-wide notes, undo and redo, and a command palette (`Ctrl+K`). Notes are never drawn into the screenshot: the agent gets the clean original, an annotated copy and a close-up per note.
 

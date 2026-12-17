@@ -22,9 +22,9 @@
 <p align="center"><a href="README.md">English</a> · <b>Português (Brasil)</b></p>
 
 <p align="center">
-  <img src="docs/images/review.png" width="960" alt="A janela de revisão do editStudio: print de um dashboard com seis notas numeradas (regiões, um ponto, um desenho, uma seta e um bloco movido), as páginas da revisão à esquerda e as notas à direita">
+  <img src="docs/images/round.gif" width="960" alt="Uma rodada de revisão no editStudio: uma caixa no card de churn com comentário, um ponto no botão Export, um círculo desenhado no pico do gráfico, o filtro de data arrastado para perto do título, Finish & send to AI, e a rodada seguinte comparada com um slider de antes/depois">
 </p>
-<p align="center"><sub>O agente abriu uma revisão do dashboard que construiu, no desktop e no celular. Você deixa as notas, clica em <b>Finish & send to AI</b> e ele continua.</sub></p>
+<p align="center"><sub>↑ O agente abre uma revisão do dashboard que construiu → você marca com caixa, ponto, círculo e arrasta blocos → <b>Finish & send to AI</b> → o agente corrige e traz de volta → você compara o antes e o depois</sub></p>
 
 ## Por quê
 
@@ -65,6 +65,10 @@ A [skill do agente](skills/editstudio/SKILL.md) ensina o Claude Code (ou qualque
 | **Arrow** | `A` | "Daqui para lá". |
 | **Draw** | `D` | Circule a coisa, à mão livre. |
 | **Move block** | `M` | Arraste ou redimensione uma parte da página até onde ela deveria estar. O próprio movimento é o pedido, com os dois retângulos no feedback. |
+
+<p align="center">
+  <img src="docs/images/review.png" width="860" alt="A janela de revisão do editStudio: print de um dashboard com seis notas numeradas (regiões, um ponto, um desenho, uma seta e um bloco movido), as páginas da revisão à esquerda e as notas à direita">
+</p>
 
 Tem também notas da página, notas da revisão inteira, desfazer e refazer e uma paleta de comandos (`Ctrl+K`). As notas nunca são desenhadas no print: o agente recebe o original limpo, uma cópia anotada e um recorte por nota.
 
