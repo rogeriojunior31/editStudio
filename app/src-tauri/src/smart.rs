@@ -2,8 +2,8 @@
 //! background, pages are prepared as they are shown, and hovering asks for the
 //! objects under the pointer. Until it is ready, detected regions still work.
 
-use editstudio_core::Point;
-use editstudio_segment::{ensure_model, model_dir, Encoded, Objects, Segmenter, MODEL_BYTES};
+use editstudio_core::{Point, Rect};
+use editstudio_segment::{ensure_model, model_dir, Objects, PageIndex, Segmenter, MODEL_BYTES};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -16,12 +16,15 @@ enum Status {
     Unavailable(String),
 }
 
+/// A page ready for smart select, with the look it was prepared for.
+type Prepared = (u64, Arc<Mutex<PageIndex>>);
+
 #[derive(Default)]
 pub struct Smart {
     status: Mutex<Option<Status>>,
     segmenter: Mutex<Option<Segmenter>>,
     /// Prepared pages by id, with the look they were prepared for.
-    pages: Mutex<HashMap<String, (u64, Arc<Encoded>)>>,
+    pages: Mutex<HashMap<String, Prepared>>,
 }
 
 impl Smart {
@@ -72,12 +75,12 @@ impl Smart {
         });
     }
 
-    fn prepared(&self, page: &str, look: u64) -> Option<Arc<Encoded>> {
+    fn prepared(&self, page: &str, look: u64) -> Option<Arc<Mutex<PageIndex>>> {
         self.pages.lock().unwrap().get(page).filter(|(l, _)| *l == look).map(|(_, e)| e.clone())
     }
 
     /// Prepares a page for hovering; cheap when already prepared.
-    pub fn prepare(&self, page: &str, look: u64, image: impl FnOnce() -> Option<image::RgbaImage>) {
+    pub fn prepare(&self, page: &str, look: u64, image: impl FnOnce() -> Option<Arc<image::RgbaImage>>) {
         if self.prepared(page, look).is_some() {
             return;
         }
@@ -87,15 +90,25 @@ impl Smart {
             return;
         }
         let Some(image) = image() else { return };
-        if let Ok(encoded) = segmenter.encode(&image) {
-            self.pages.lock().unwrap().insert(page.to_owned(), (look, Arc::new(encoded)));
+        if let Ok(index) = PageIndex::new(segmenter, image) {
+            self.pages.lock().unwrap().insert(page.to_owned(), (look, Arc::new(Mutex::new(index))));
         }
     }
 
     /// Objects under `at` on a prepared page; `None` while not ready.
     pub fn objects_at(&self, page: &str, look: u64, at: Point) -> Option<Objects> {
-        let encoded = self.prepared(page, look)?;
+        let index = self.prepared(page, look)?;
         let mut guard = self.segmenter.lock().unwrap();
-        guard.as_mut()?.objects_at(&encoded, at).ok()
+        let mut index = index.lock().unwrap();
+        index.objects_at(guard.as_mut()?, at).ok()
+    }
+
+    /// The object a loose box was drawn around; `None` while not ready or when
+    /// the model sees nothing in it.
+    pub fn object_in(&self, page: &str, look: u64, rect: Rect) -> Option<Rect> {
+        let index = self.prepared(page, look)?;
+        let mut guard = self.segmenter.lock().unwrap();
+        let mut index = index.lock().unwrap();
+        index.object_in(guard.as_mut()?, rect).ok().flatten()
     }
 }

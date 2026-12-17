@@ -5,8 +5,10 @@
 //! against known hashes; it never leaves the machine afterwards. A page is
 //! encoded once (a few hundred ms); each point is then answered in tens of ms.
 
+mod detail;
 mod model;
 
+pub use detail::PageIndex;
 pub use model::{ensure_model, model_dir, Progress, MODEL_BYTES};
 
 use editstudio_core::geometry::{Point, Rect};
@@ -52,6 +54,8 @@ pub struct Encoded {
     embedding: ArrayD<f32>,
     width: u32,
     height: u32,
+    /// Size the model saw the page at (longest side 1024); masks are decoded at this size.
+    input: (u32, u32),
 }
 
 pub struct Segmenter {
@@ -82,34 +86,30 @@ impl Segmenter {
         let input = Array3::from_shape_fn((rh as usize, rw as usize, 3), |(y, x, c)| small.get_pixel(x as u32, y as u32).0[c] as f32);
         let out = self.encoder.run(ort::inputs!["input_image" => Tensor::from_array(input)?])?;
         let embedding = out["image_embeddings"].try_extract_array::<f32>()?.to_owned();
-        Ok(Encoded { embedding, width: w, height: h })
+        Ok(Encoded { embedding, width: w, height: h, input: (rw, rh) })
     }
 
-    /// Objects under `at`, smallest first (the part pointed at, then what it
-    /// belongs to), and which of them the model is most sure the person means.
-    pub fn objects_at(&mut self, page: &Encoded, at: Point) -> Result<Objects, Error> {
-        let (w, h) = (page.width, page.height);
-        if at.x < 0 || at.y < 0 || at.x >= w as i32 || at.y >= h as i32 {
-            return Ok(Objects::default());
-        }
-        let scale = Self::scale(w, h);
-        // One positive point plus SAM's padding point (label -1).
-        let coords = Array3::from_shape_vec((1, 2, 2), vec![(at.x as f32 + 0.5) * scale, (at.y as f32 + 0.5) * scale, 0.0, 0.0])
-            .expect("2 points");
-        let labels = Array2::from_shape_vec((1, 2), vec![1.0f32, -1.0]).expect("2 labels");
+    /// Runs the decoder on prompt points given in page pixels; returns each
+    /// mask's bounds in page pixels with the model's score for it. Masks are
+    /// decoded at the size the model saw (≤1024 px), which keeps large pages fast.
+    fn decode(&mut self, page: &Encoded, points: &[(f32, f32, f32)]) -> Result<Vec<(Rect, f32)>, Error> {
+        let scale = Self::scale(page.width, page.height);
+        let (iw, ih) = page.input;
+        let coords: Vec<f32> = points.iter().flat_map(|&(x, y, _)| [x * scale, y * scale]).collect();
+        let labels: Vec<f32> = points.iter().map(|&(_, _, l)| l).collect();
+        let n = points.len();
         let out = self.decoder.run(ort::inputs![
             "image_embeddings" => Tensor::from_array(page.embedding.clone())?,
-            "point_coords" => Tensor::from_array(coords)?,
-            "point_labels" => Tensor::from_array(labels)?,
+            "point_coords" => Tensor::from_array(Array3::from_shape_vec((1, n, 2), coords).expect("points"))?,
+            "point_labels" => Tensor::from_array(Array2::from_shape_vec((1, n), labels).expect("labels"))?,
             "mask_input" => Tensor::from_array(Array4::<f32>::zeros((1, 1, 256, 256)))?,
             "has_mask_input" => Tensor::from_array(Array1::<f32>::zeros(1))?,
-            "orig_im_size" => Tensor::from_array(Array1::from(vec![h as f32, w as f32]))?,
+            "orig_im_size" => Tensor::from_array(Array1::from(vec![ih as f32, iw as f32]))?,
         ])?;
         let masks = out["masks"].try_extract_array::<f32>()?;
         let scores = out["iou_predictions"].try_extract_array::<f32>()?;
         let shape = masks.shape().to_vec();
-        let page_area = w as f64 * h as f64;
-        let mut found: Vec<(Rect, f32)> = Vec::new();
+        let mut found = Vec::new();
         for m in 0..shape[1] {
             let (mut l, mut t, mut r, mut b) = (usize::MAX, usize::MAX, 0usize, 0usize);
             for y in 0..shape[2] {
@@ -125,12 +125,32 @@ impl Segmenter {
             if l == usize::MAX {
                 continue;
             }
-            let rect = Rect::new(l as i32, t as i32, (r - l + 1) as i32, (b - t + 1) as i32);
+            // Back to page pixels, rounding outwards so nothing is cut.
+            let x0 = ((l as f32 / scale).floor() as i32).max(0);
+            let y0 = ((t as f32 / scale).floor() as i32).max(0);
+            let x1 = (((r + 1) as f32 / scale).ceil() as i32).min(page.width as i32);
+            let y1 = (((b + 1) as f32 / scale).ceil() as i32).min(page.height as i32);
+            found.push((Rect::new(x0, y0, x1 - x0, y1 - y0), scores[[0, m]]));
+        }
+        Ok(found)
+    }
+
+    /// Objects under `at`, smallest first (the part pointed at, then what it
+    /// belongs to), and which of them the model is most sure the person means.
+    pub fn objects_at(&mut self, page: &Encoded, at: Point) -> Result<Objects, Error> {
+        let (w, h) = (page.width, page.height);
+        if at.x < 0 || at.y < 0 || at.x >= w as i32 || at.y >= h as i32 {
+            return Ok(Objects::default());
+        }
+        // One positive point plus SAM's padding point (label -1).
+        let masks = self.decode(page, &[(at.x as f32 + 0.5, at.y as f32 + 0.5, 1.0), (0.0, 0.0, -1.0)])?;
+        let page_area = w as f64 * h as f64;
+        let mut found: Vec<(Rect, f32)> = Vec::new();
+        for (rect, score) in masks {
             let reasonable = rect.w >= MIN_SIDE && rect.h >= MIN_SIDE && (rect.area() as f64) < page_area * MAX_AREA_FRACTION;
             if !(reasonable && rect.contains(at)) {
                 continue;
             }
-            let score = scores[[0, m]];
             match found.iter_mut().find(|(f, _)| f.iou(&rect) > SAME_IOU) {
                 Some(same) => same.1 = same.1.max(score),
                 None => found.push((rect, score)),
@@ -139,5 +159,18 @@ impl Segmenter {
         found.sort_by_key(|(r, _)| r.area());
         let best = (0..found.len()).max_by(|&a, &b| found[a].1.total_cmp(&found[b].1)).unwrap_or(0);
         Ok(Objects { rects: found.into_iter().map(|(r, _)| r).collect(), best })
+    }
+
+    /// The object a loosely drawn box was drawn around: the model's best mask
+    /// for that box, kept inside it. `None` when it finds nothing.
+    pub fn object_in(&mut self, page: &Encoded, rect: Rect) -> Result<Option<Rect>, Error> {
+        let bounds = Rect::new(0, 0, page.width as i32, page.height as i32);
+        let rect = rect.intersect(&bounds);
+        if rect.w < 2 || rect.h < 2 {
+            return Ok(None);
+        }
+        let masks = self.decode(page, &[(rect.x as f32, rect.y as f32, 2.0), (rect.right() as f32, rect.bottom() as f32, 3.0)])?;
+        let best = masks.into_iter().max_by(|a, b| a.1.total_cmp(&b.1));
+        Ok(best.map(|(r, _)| r.intersect(&rect)).filter(|r| r.w >= MIN_SIDE && r.h >= MIN_SIDE))
     }
 }

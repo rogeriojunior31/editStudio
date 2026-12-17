@@ -319,7 +319,7 @@ async fn prepare_page(app: tauri::AppHandle, page: String) -> Result<(), ()> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let Some(look) = page_look(&state, &page) else { return };
-        state.smart.prepare(&page, look, || current_image(&state, &page).map(|(_, i)| (*i).clone()));
+        state.smart.prepare(&page, look, || current_image(&state, &page).map(|(_, i)| i));
     })
     .await
     .map_err(|_| ())
@@ -340,18 +340,20 @@ async fn objects_at(app: tauri::AppHandle, page: String, x: i32, y: i32) -> Resu
 }
 
 /// Shrinks a loosely drawn box to the content inside it, on the page as it looks now.
+/// Shrinks a loosely drawn box to what it was drawn around, on the page as it
+/// looks now: the model's answer when smart select is ready, else the box
+/// trimmed to content that differs from its edges.
 #[tauri::command]
-fn snap_rect(state: State<AppState>, page: String, rect: Box4) -> Reply {
-    let guard = state.open.lock().unwrap();
-    let open = guard.as_ref().ok_or_else(none_open)?;
-    let page = open.review.page(&page).ok_or_else(|| json!({ "code": "not_found", "message": "No such page." }))?;
-    let snapped = match &page.layout {
-        Some(l) if !editstudio_core::layout::layout_movements(l).is_empty() => {
-            editstudio_core::detect::snap_to_content(&render_layout(&page.image, l), rect.rect())
-        }
-        _ => editstudio_core::detect::snap_to_content(&page.image, rect.rect()),
-    };
-    Ok(snapped.map_or(Value::Null, notes::rect_json))
+async fn snap_rect(app: tauri::AppHandle, page: String, rect: Box4) -> Reply {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let rect = rect.rect();
+        let (look, image) = current_image(&state, &page).ok_or_else(|| json!({ "code": "not_found", "message": "No such page." }))?;
+        let found = state.smart.object_in(&page, look, rect).or_else(|| editstudio_core::detect::snap_to_content(&image, rect));
+        Ok(found.map_or(Value::Null, notes::rect_json))
+    })
+    .await
+    .map_err(|e| json!({ "code": "internal", "message": e.to_string() }))?
 }
 
 fn step(state: &AppState, back: bool) -> Reply {
