@@ -1,53 +1,188 @@
-# editStudio
+<p align="center">
+  <img src="docs/images/icon.png" width="96" alt="editStudio icon">
+</p>
+<h1 align="center">editStudio</h1>
+<p align="center"><b>Point at the screen. Your AI agent gets it right.</b></p>
+<p align="center">Your agent screenshots the UI it just built, you mark it up (click, box, draw, drag blocks to where they belong),<br>and it gets back numbered notes with exact pixel coordinates, an annotated image and close-ups.</p>
 
-Mark up screenshots and hand precise, visual feedback to an AI agent.
+<p align="center">
+  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-7c6cff"></a>
+  <img alt="Windows" src="https://img.shields.io/badge/Windows-10%20%C2%B7%2011-7c6cff">
+  <img alt="Built with Rust and Tauri" src="https://img.shields.io/badge/built%20with-Rust%20%C2%B7%20Tauri-7c6cff">
+  <img alt="Runs locally" src="https://img.shields.io/badge/runs-100%25%20locally-7c6cff">
+</p>
 
-## Layout
+<p align="center">
+  <a href="#install">Install</a> ·
+  <a href="#how-a-round-works">How it works</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#what-the-agent-receives">What the agent receives</a> ·
+  <a href="docs/AGENT-CLI.md">CLI reference</a>
+</p>
+<p align="center"><b>English</b> · <a href="README.pt-BR.md">Português (Brasil)</a></p>
 
-- `crates/editstudio-core`: the engine, with no UI.
-  - `detect`: region detection ("smart select") and ruled-table detection
-  - `picker`: hover selection over regions, wheel steps cell → row → table
-  - `note`: annotations (point, box, whole page) and undo/redo history
-  - `layout`: layout editing: move/resize regions without duplicating
-    pixels, movement history, rendering, minimal change export, JSON
-  - `follow`: notes follow the content they sit on as blocks move; box
-    notes inside a moved block become its children
-  - `page`, `review`: a page (screenshot, notes, layout) and a review of
-    up to 64 pages with review-level comments
-  - `feedback`: exports a review for agents, see [docs/FEEDBACK.md](docs/FEEDBACK.md)
-  - `project`: lossless project folder (`project.json` + `pages/<id>.png`)
-    to close a review and continue later
-  - `session`: the hand-off between an agent and the review UI
-- `crates/editstudio-cli`: the `editstudio` command agents run, see
-  [docs/AGENT-CLI.md](docs/AGENT-CLI.md)
+<p align="center">
+  <img src="docs/images/review.png" width="960" alt="The editStudio review window: a dashboard screenshot with six numbered notes (regions, a point, a drawing, an arrow and a moved block), the pages of the review on the left and the notes on the right">
+</p>
+<p align="center"><sub>The agent opened a review of the dashboard it built, on desktop and mobile. You leave notes, click <b>Finish & send to AI</b>, and it carries on.</sub></p>
 
-- `crates/editstudio-segment`: smart select, the object under the pointer on
-  any image, with MobileSAM run locally (downloaded on first use)
-- `app`: the review app (Tauri + React) that `editstudio review` opens
+## Why
 
-- `skills/editstudio`: the agent skill that runs review rounds. Copy the
-  folder into your agent's skills directory (for Claude Code:
-  `~/.claude/skills/editstudio`).
+"Move the button on the right a bit to the left." "That card, the second one, make it red." With an AI agent you know exactly what you want, yet you spend paragraphs describing **where** and **how much**, and it still edits the wrong thing.
 
-Building a review UI? Follow [docs/UI-PROTOCOL.md](docs/UI-PROTOCOL.md).
+editStudio puts the feedback on the screenshot itself. Every note has a number and a place, the agent waits while you review, and your notes come back as data it can act on, not as prose it has to guess at.
 
-## Install (Windows)
+|                          | Describing it in chat                  | With editStudio                                                 |
+| ------------------------ | -------------------------------------- | --------------------------------------------------------------- |
+| **Point at something**   | "the button near the top right"        | One click: exact pixel coordinates and a close-up               |
+| **Change the layout**    | "move it left a bit, maybe 20% bigger" | Drag and resize the block; both rectangles are recorded         |
+| **Many changes at once** | One long message, things get missed    | Numbered notes, each tied to its spot on the image              |
+| **Mobile and desktop**   | Two screenshots pasted by hand         | One URL taken on every device, a page each                      |
+| **Did it work?**         | Squint at the new screenshot           | Before/after slider against the round you reviewed              |
+| **Hand it over**         | Paste an image, then type              | The agent opens the review and gets your notes when you finish  |
 
-Needs Rust and Node.js. From the repo:
+## How a round works
+
+```text
+agent: editstudio new review --page home=http://localhost:5173 --devices mobile,desktop
+agent: editstudio review review --output round-1     ← opens the window and waits
+  you: mark up the pages, click "Finish & send to AI"
+agent: reads round-1/feedback.json, changes the code
+agent: editstudio recapture review                   ← same URLs, same devices: next round
+```
+
+The [agent skill](skills/editstudio/SKILL.md) teaches Claude Code (or any agent that runs shell commands) to do this on its own. You say *"let me review the dashboard before you ship it"*; the agent captures, opens the review and applies what you marked.
+
+## Features
+
+### Mark it up
+
+| Tool | Key | What it is for |
+| --- | --- | --- |
+| **Select region** | `V` | Hover to see what editStudio detected under the pointer, scroll to grow or shrink the selection, click to comment. On any image, smart select finds the object under the pointer (MobileSAM, on your machine). |
+| **Point** | `P` | One exact pixel: "this icon". |
+| **Box** | `B` | Any area you drag. |
+| **Arrow** | `A` | "From here to there". |
+| **Draw** | `D` | Circle the thing, freehand. |
+| **Move block** | `M` | Drag or resize part of the page to where it should be. The move itself is the request, with both rectangles in the feedback. |
+
+Plus page notes, review-wide notes, undo and redo, and a command palette (`Ctrl+K`). Notes are never drawn into the screenshot: the agent gets the clean original, an annotated copy and a close-up per note.
+
+### Web pages, the way users see them
+
+The agent can take a page by URL instead of a screenshot file. Pages are taken whole, even very tall ones, in Firefox or any Chromium browser (Edge, Chrome, Brave, Helium), your default browser first.
+
+- `--devices mobile,tablet,desktop` takes the same URL on each screen, a page each.
+- `--theme light|dark` picks the color scheme.
+- `--do click:#menu --do wait:300` opens a menu or a dialog first (real mouse input, so hover states show too).
+- `editstudio login <url>` signs in once, on editStudio's own browser profile, for pages behind a login. Your everyday browser profile is never touched.
+- `recapture` takes every page again the way it was taken, for the next round.
+
+<p align="center">
+  <img src="docs/images/responsive.png" width="860" alt="The mobile version of the same dashboard in the review window, with notes that the menu is missing and the cards run off the screen">
+</p>
+
+### Before and after
+
+When the agent brings a page back for the next round, the version you reviewed stays with it. Compare them **side by side** or with a **slider**, and check that what you asked for is what changed.
+
+<p align="center">
+  <img src="docs/images/compare.png" width="860" alt="Before and after slider: the old orange chart on the left, the new purple chart on the right, churn now in red">
+</p>
+
+### Sprite sheets and GIFs
+
+Game art too: a sprite sheet (its frames found on their own, or `--grid 96x96`) or an animated GIF opens in a player. Step through frames with `J` `K` `L`, as in a video editor, and note the frame that is wrong. The feedback says which animation and which frame.
+
+<p align="center">
+  <img src="docs/images/sprite-player.png" width="860" alt="The sprite player on frame 5 of 8 of a hopping slime, with a note on that frame">
+</p>
+
+### And also
+
+| | |
+| --- | --- |
+| **Apps and screens** | `editstudio capture --window "My App"` or `--monitor` for desktop apps; `editstudio windows` lists what can be taken. |
+| **Rounds, not files** | A project holds up to 64 pages with their notes. Close the window and pick it up later with `editstudio open`. |
+| **Local** | Capture, detection, smart select and the review run on your machine. Nothing is uploaded. |
+| **Made for agents** | Every command prints one JSON object, with stable error codes and exit codes; `editstudio doctor` checks the setup. |
+
+## What the agent receives
+
+When you finish, the agent gets a folder: `feedback.json`, and for each page the original, the annotated image below and a close-up per note.
+
+<p align="center">
+  <img src="docs/images/agent-view.png" width="860" alt="The annotated image the agent receives: numbered boxes, a drawing, an arrow, a point and a moved block on the dashboard">
+</p>
+
+```jsonc
+{
+  "format": "editstudio-feedback",
+  "title": "Acme dashboard",
+  "notes": ["Keep the light theme; dark mode comes later."],
+  "pages": [{
+    "id": "home-desktop",
+    "images": { "original": "pages/home-desktop/original.png", "annotated": "pages/home-desktop/annotated.png" },
+    "context": { "url": "http://localhost:5173/", "viewport": { "w": 1440, "h": 900 }, "device": "desktop" },
+    "items": [
+      { "n": 1, "kind": "region", "rect": { "x": 838, "y": 86, "w": 277, "h": 98 },
+        "comment": "Churn going up is bad news: show this delta in red, not green.",
+        "crop": "pages/home-desktop/items/1.png" },
+      { "n": 6, "kind": "move", "from": { "x": 1077, "y": 27, "w": 126, "h": 36 }, "to": { "x": 380, "y": 30, "w": 126, "h": 36 },
+        "comment": "Move the date filter next to the title." }
+    ]
+  }]
+}
+```
+
+Coordinates are pixels of the page image; web pages also carry their URL and the device they were taken on. The full format is in [docs/FEEDBACK.md](docs/FEEDBACK.md).
+
+## Install
+
+Windows 10 or 11, with [Rust](https://rustup.rs) and [Node.js](https://nodejs.org). From a clone of this repository:
 
 ```powershell
 scripts\install.ps1
 ```
 
-It installs the `editstudio` command, the review app beside it and the Claude
-Code skill, then runs `editstudio doctor`.
+This installs:
+- the `editstudio` command;
+- the review app beside it;
+- the Claude Code skill (`~/.claude/skills/editstudio`).
 
-## Develop
+Then it runs `editstudio doctor` to check everything. For another agent, copy `skills/editstudio` to wherever it looks for skills, or point it at [docs/AGENT-CLI.md](docs/AGENT-CLI.md).
+
+Or let your agent do it. Paste this into Claude Code, Codex or any agent with a terminal:
+
+```text
+Install editStudio from this repository: run scripts\install.ps1, then `editstudio doctor`,
+and tell me if anything is missing. When it works, open a review of our app's home page
+on mobile and desktop so I can mark it up.
+```
+
+## For developers
+
+| Path | What it is |
+| --- | --- |
+| [`crates/editstudio-core`](crates/editstudio-core) | The engine, with no UI: region detection, notes, layout moves, pages, projects, feedback export, sprite sheets |
+| [`crates/editstudio-cli`](crates/editstudio-cli) | The `editstudio` command agents run, and web capture over CDP and WebDriver BiDi |
+| [`crates/editstudio-segment`](crates/editstudio-segment) | Smart select: MobileSAM run locally with ONNX Runtime (downloaded on first use) |
+| [`app`](app) | The review app: Tauri 2, React and TypeScript |
+| [`skills/editstudio`](skills/editstudio) | The agent skill that runs review rounds |
+
+Building another review UI? Follow [docs/UI-PROTOCOL.md](docs/UI-PROTOCOL.md).
 
 ```sh
-cargo test --release
+cargo test --workspace      # engine, CLI (web tests run when a browser is installed) and app backend
+cd app && npm run tauri dev
 ```
+
+## Credits
+
+editStudio's engine is a Rust port of parts of [EditHere](https://github.com/Inginnng/EditHere) by Inginnng, made with the author's permission. editStudio is an independent project, not affiliated with or endorsed by EditHere.
+
+Smart select uses [MobileSAM](https://github.com/ChaoningZhang/MobileSAM) (Apache-2.0), exported to ONNX by [Acly](https://huggingface.co/Acly/MobileSAM) (MIT), built on Segment Anything by Meta AI. See [NOTICE](NOTICE).
 
 ## License
 
-MIT. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
+[MIT](LICENSE)

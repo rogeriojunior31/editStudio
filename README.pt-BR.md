@@ -1,0 +1,188 @@
+<p align="center">
+  <img src="docs/images/icon.png" width="96" alt="Ícone do editStudio">
+</p>
+<h1 align="center">editStudio</h1>
+<p align="center"><b>Aponte na tela. Seu agente de IA acerta de primeira.</b></p>
+<p align="center">O agente tira print da interface que acabou de construir, você marca o que quer mudar (clica, faz caixas, desenha, arrasta blocos para o lugar certo)<br>e ele recebe notas numeradas com coordenadas exatas em pixels, uma imagem anotada e recortes de cada ponto.</p>
+
+<p align="center">
+  <a href="LICENSE"><img alt="Licença MIT" src="https://img.shields.io/badge/licen%C3%A7a-MIT-7c6cff"></a>
+  <img alt="Windows" src="https://img.shields.io/badge/Windows-10%20%C2%B7%2011-7c6cff">
+  <img alt="Feito com Rust e Tauri" src="https://img.shields.io/badge/feito%20com-Rust%20%C2%B7%20Tauri-7c6cff">
+  <img alt="Roda localmente" src="https://img.shields.io/badge/roda-100%25%20local-7c6cff">
+</p>
+
+<p align="center">
+  <a href="#instalação">Instalação</a> ·
+  <a href="#como-funciona-uma-rodada">Como funciona</a> ·
+  <a href="#recursos">Recursos</a> ·
+  <a href="#o-que-o-agente-recebe">O que o agente recebe</a> ·
+  <a href="docs/AGENT-CLI.md">Referência da CLI</a>
+</p>
+<p align="center"><a href="README.md">English</a> · <b>Português (Brasil)</b></p>
+
+<p align="center">
+  <img src="docs/images/review.png" width="960" alt="A janela de revisão do editStudio: print de um dashboard com seis notas numeradas (regiões, um ponto, um desenho, uma seta e um bloco movido), as páginas da revisão à esquerda e as notas à direita">
+</p>
+<p align="center"><sub>O agente abriu uma revisão do dashboard que construiu, no desktop e no celular. Você deixa as notas, clica em <b>Finish & send to AI</b> e ele continua.</sub></p>
+
+## Por quê
+
+"Move o botão da direita um pouco pra esquerda." "Aquele card, o segundo, deixa vermelho." Com um agente de IA você sabe exatamente o que quer, mas gasta parágrafos descrevendo **onde** e **quanto**, e ele ainda mexe na coisa errada.
+
+O editStudio coloca o feedback em cima do próprio print. Cada nota tem número e lugar, o agente espera enquanto você revisa, e suas notas voltam como dados que ele consegue usar, não como um texto que ele precisa adivinhar.
+
+|                            | Descrevendo no chat                      | Com o editStudio                                              |
+| -------------------------- | ---------------------------------------- | ------------------------------------------------------------- |
+| **Apontar algo**           | "o botão perto do canto superior direito" | Um clique: coordenadas exatas e um recorte                    |
+| **Mudar o layout**         | "move um pouco pra esquerda, uns 20% maior" | Arraste e redimensione o bloco; os dois retângulos ficam registrados |
+| **Várias mudanças de uma vez** | Uma mensagem enorme, algo se perde   | Notas numeradas, cada uma presa ao seu lugar na imagem        |
+| **Celular e desktop**      | Dois prints colados na mão               | Uma URL capturada em cada aparelho, uma página para cada      |
+| **Funcionou?**             | Comparar os prints no olho               | Slider de antes/depois contra a rodada que você revisou       |
+| **Entregar ao agente**     | Colar a imagem e digitar                 | O agente abre a revisão e recebe as notas quando você termina |
+
+## Como funciona uma rodada
+
+```text
+agente: editstudio new review --page home=http://localhost:5173 --devices mobile,desktop
+agente: editstudio review review --output round-1     ← abre a janela e espera
+  você: marca as páginas, clica em "Finish & send to AI"
+agente: lê round-1/feedback.json e muda o código
+agente: editstudio recapture review                   ← mesmas URLs, mesmos aparelhos: próxima rodada
+```
+
+A [skill do agente](skills/editstudio/SKILL.md) ensina o Claude Code (ou qualquer agente que rode comandos no terminal) a fazer isso sozinho. Você diz *"me deixa revisar o dashboard antes de entregar"*; o agente captura, abre a revisão e aplica o que você marcou.
+
+## Recursos
+
+### Marque o que quer mudar
+
+| Ferramenta | Tecla | Para quê |
+| --- | --- | --- |
+| **Select region** | `V` | Passe o mouse para ver o que o editStudio detectou embaixo do cursor, use a roda para aumentar ou diminuir a seleção, clique para comentar. Em qualquer imagem, a seleção inteligente acha o objeto sob o cursor (MobileSAM, na sua máquina). |
+| **Point** | `P` | Um pixel exato: "este ícone". |
+| **Box** | `B` | Qualquer área que você arrastar. |
+| **Arrow** | `A` | "Daqui para lá". |
+| **Draw** | `D` | Circule a coisa, à mão livre. |
+| **Move block** | `M` | Arraste ou redimensione uma parte da página até onde ela deveria estar. O próprio movimento é o pedido, com os dois retângulos no feedback. |
+
+Tem também notas da página, notas da revisão inteira, desfazer e refazer e uma paleta de comandos (`Ctrl+K`). As notas nunca são desenhadas no print: o agente recebe o original limpo, uma cópia anotada e um recorte por nota.
+
+### Páginas web, do jeito que o usuário vê
+
+O agente pode capturar uma página pela URL em vez de um arquivo de print. A página vem inteira, mesmo as muito compridas, no Firefox ou em qualquer navegador Chromium (Edge, Chrome, Brave, Helium), dando preferência ao seu navegador padrão.
+
+- `--devices mobile,tablet,desktop` captura a mesma URL em cada tela, uma página para cada.
+- `--theme light|dark` escolhe o tema de cores.
+- `--do click:#menu --do wait:300` abre um menu ou um diálogo antes (mouse de verdade, então estados de hover também aparecem).
+- `editstudio login <url>` faz login uma vez, no perfil de navegador do próprio editStudio, para páginas que pedem conta. O perfil do seu navegador do dia a dia nunca é tocado.
+- `recapture` captura todas as páginas de novo, do mesmo jeito, para a próxima rodada.
+
+<p align="center">
+  <img src="docs/images/responsive.png" width="860" alt="A versão mobile do mesmo dashboard na janela de revisão, com notas dizendo que o menu sumiu e que os cards passam da tela">
+</p>
+
+### Antes e depois
+
+Quando o agente traz uma página de volta na rodada seguinte, a versão que você revisou fica junto. Compare **lado a lado** ou com um **slider** e confira se o que você pediu foi o que mudou.
+
+<p align="center">
+  <img src="docs/images/compare.png" width="860" alt="Slider de antes e depois: o gráfico laranja antigo à esquerda, o roxo novo à direita, churn agora em vermelho">
+</p>
+
+### Sprite sheets e GIFs
+
+Arte de jogo também: uma sprite sheet (com os quadros encontrados sozinhos, ou `--grid 96x96`) ou um GIF animado abre num player. Navegue pelos quadros com `J` `K` `L`, como num editor de vídeo, e anote o quadro que está errado. O feedback diz qual animação e qual quadro.
+
+<p align="center">
+  <img src="docs/images/sprite-player.png" width="860" alt="O player de sprites no quadro 5 de 8 de um slime pulando, com uma nota nesse quadro">
+</p>
+
+### E mais
+
+| | |
+| --- | --- |
+| **Apps e telas** | `editstudio capture --window "Meu App"` ou `--monitor` para apps desktop; `editstudio windows` lista o que dá para capturar. |
+| **Rodadas, não arquivos** | Um projeto guarda até 64 páginas com as notas. Feche a janela e continue depois com `editstudio open`. |
+| **Local** | Captura, detecção, seleção inteligente e a revisão rodam na sua máquina. Nada é enviado para fora. |
+| **Feito para agentes** | Todo comando imprime um único objeto JSON, com códigos de erro e de saída estáveis; `editstudio doctor` confere a instalação. |
+
+## O que o agente recebe
+
+Quando você termina, o agente recebe uma pasta: o `feedback.json` e, para cada página, o original, a imagem anotada abaixo e um recorte por nota.
+
+<p align="center">
+  <img src="docs/images/agent-view.png" width="860" alt="A imagem anotada que o agente recebe: caixas numeradas, um desenho, uma seta, um ponto e um bloco movido no dashboard">
+</p>
+
+```jsonc
+{
+  "format": "editstudio-feedback",
+  "title": "Acme dashboard",
+  "notes": ["Keep the light theme; dark mode comes later."],
+  "pages": [{
+    "id": "home-desktop",
+    "images": { "original": "pages/home-desktop/original.png", "annotated": "pages/home-desktop/annotated.png" },
+    "context": { "url": "http://localhost:5173/", "viewport": { "w": 1440, "h": 900 }, "device": "desktop" },
+    "items": [
+      { "n": 1, "kind": "region", "rect": { "x": 838, "y": 86, "w": 277, "h": 98 },
+        "comment": "Churn going up is bad news: show this delta in red, not green.",
+        "crop": "pages/home-desktop/items/1.png" },
+      { "n": 6, "kind": "move", "from": { "x": 1077, "y": 27, "w": 126, "h": 36 }, "to": { "x": 380, "y": 30, "w": 126, "h": 36 },
+        "comment": "Move the date filter next to the title." }
+    ]
+  }]
+}
+```
+
+As coordenadas são pixels da imagem da página; páginas web também levam a URL e o aparelho em que foram capturadas. O formato completo está em [docs/FEEDBACK.md](docs/FEEDBACK.md).
+
+## Instalação
+
+Windows 10 ou 11, com [Rust](https://rustup.rs) e [Node.js](https://nodejs.org). A partir de um clone deste repositório:
+
+```powershell
+scripts\install.ps1
+```
+
+Isso instala:
+- o comando `editstudio`;
+- o app de revisão ao lado dele;
+- a skill do Claude Code (`~/.claude/skills/editstudio`).
+
+Depois roda `editstudio doctor` para conferir tudo. Para outro agente, copie `skills/editstudio` para onde ele procura skills, ou aponte para [docs/AGENT-CLI.md](docs/AGENT-CLI.md).
+
+Ou deixe o agente instalar. Cole isto no Claude Code, no Codex ou em qualquer agente com terminal:
+
+```text
+Instale o editStudio a partir deste repositório: rode scripts\install.ps1, depois `editstudio doctor`,
+e me diga se falta alguma coisa. Quando funcionar, abra uma revisão da home do nosso app
+no celular e no desktop para eu marcar.
+```
+
+## Para desenvolvedores
+
+| Caminho | O que é |
+| --- | --- |
+| [`crates/editstudio-core`](crates/editstudio-core) | O motor, sem interface: detecção de regiões, notas, movimentos de layout, páginas, projetos, exportação do feedback, sprite sheets |
+| [`crates/editstudio-cli`](crates/editstudio-cli) | O comando `editstudio` que os agentes rodam, e a captura web via CDP e WebDriver BiDi |
+| [`crates/editstudio-segment`](crates/editstudio-segment) | Seleção inteligente: MobileSAM rodando localmente com ONNX Runtime (baixado no primeiro uso) |
+| [`app`](app) | O app de revisão: Tauri 2, React e TypeScript |
+| [`skills/editstudio`](skills/editstudio) | A skill do agente que conduz as rodadas de revisão |
+
+Vai construir outra interface de revisão? Siga [docs/UI-PROTOCOL.md](docs/UI-PROTOCOL.md).
+
+```sh
+cargo test --workspace      # motor, CLI (os testes web rodam quando há um navegador) e backend do app
+cd app && npm run tauri dev
+```
+
+## Créditos
+
+O motor do editStudio é um port em Rust de partes do [EditHere](https://github.com/Inginnng/EditHere), de Inginnng, feito com a permissão do autor. O editStudio é um projeto independente, sem vínculo com o EditHere nem endosso dele.
+
+A seleção inteligente usa o [MobileSAM](https://github.com/ChaoningZhang/MobileSAM) (Apache-2.0), exportado para ONNX por [Acly](https://huggingface.co/Acly/MobileSAM) (MIT), baseado no Segment Anything da Meta AI. Veja o [NOTICE](NOTICE).
+
+## Licença
+
+[MIT](LICENSE)
