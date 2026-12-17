@@ -1,9 +1,14 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ApiError, NewNote, Note, Page, Rect, Region, XY } from "./api";
-import { api, pageUrl } from "./api";
+import { api, pageUrl, previousUrl } from "./api";
 import { t } from "./i18n";
 
 export type Tool = "region" | "point" | "box" | "arrow" | "draw" | "move";
+/** Comparing with the round before: off, the two side by side, or one over the other with a divider. */
+export type Compare = "off" | "side" | "slider";
+
+/** Space between the two screenshots side by side, in page pixels. */
+const COMPARE_GAP = 48;
 
 type View = { scale: number; ox: number; oy: number };
 
@@ -24,11 +29,14 @@ type Mode =
   | { type: "arrow"; a: XY; b: XY }
   | { type: "draw"; points: XY[] }
   | { type: "drag"; from: Rect; start: XY; now: XY }
-  | { type: "resize"; rect: Rect; handle: string; start: XY; now: XY };
+  | { type: "resize"; rect: Rect; handle: string; start: XY; now: XY }
+  | { type: "divider" };
 
 type Props = {
   page: Page;
   tool: Tool;
+  compare: Compare;
+  onCompare(compare: Compare): void;
   selectedId: string | null;
   fitSignal: number;
   onSelect(id: string | null): void;
@@ -119,7 +127,13 @@ function levelsAt(regions: Region[], p: XY): Region[] {
 }
 
 export function Canvas(props: Props) {
-  const { page, tool } = props;
+  const { page } = props;
+  const previous = page.previous;
+  const compare: Compare = previous ? props.compare : "off";
+  const tool = props.tool;
+  const [split, setSplit] = useState(0.5);
+  // Side by side, the previous screenshot sits to the left of the current one.
+  const beforeX = previous && compare === "side" ? -(previous.size.w + COMPARE_GAP) : 0;
   const host = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [view, setView] = useState<View>({ scale: 1, ox: 0, oy: 0 });
@@ -162,12 +176,16 @@ export function Canvas(props: Props) {
   const fit = useCallback(() => {
     if (!size.w) return;
     const pad = 40;
-    const scale = Math.min((size.w - pad * 2) / page.size.w, (size.h - pad * 2) / page.size.h, 2);
-    setView({ scale, ox: (size.w - page.size.w * scale) / 2, oy: Math.max(pad, (size.h - page.size.h * scale) / 2) });
-  }, [size.w, size.h, page.size.w, page.size.h]);
+    // Side by side fits both screenshots.
+    const left = beforeX;
+    const w = page.size.w - left;
+    const h = Math.max(page.size.h, compare === "side" && previous ? previous.size.h : 0);
+    const scale = Math.min((size.w - pad * 2) / w, (size.h - pad * 2) / h, 2);
+    setView({ scale, ox: (size.w - w * scale) / 2 - left * scale, oy: Math.max(pad, (size.h - h * scale) / 2) });
+  }, [size.w, size.h, page.size.w, page.size.h, beforeX, compare, previous]);
 
-  // Fit on a new page, a new window size before any zoom, or on request.
-  useEffect(fit, [page.id, props.fitSignal, size.w > 0]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Fit on a new page, a new window size before any zoom, on request, or when the comparison changes.
+  useEffect(fit, [page.id, props.fitSignal, size.w > 0, compare]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     setPending(null);
@@ -244,7 +262,7 @@ export function Canvas(props: Props) {
   useEffect(() => setSmart(null), [page.id, page.look]);
   const hovered = levels.length ? levels[Math.min(level, levels.length - 1)] : null;
   // Over a pin, the pin and its comment are what the person looks at.
-  const picking = (tool === "region" || tool === "move") && mode.type === "idle" && !pending && !hoverPin;
+  const picking = (tool === "region" || tool === "move") && compare !== "slider" && mode.type === "idle" && !pending && !hoverPin;
 
   function open(note: NewNote, anchor: XY, label: string, above?: number) {
     if (above === undefined && note.kind === "rect") above = note.rect.y;
@@ -277,6 +295,11 @@ export function Canvas(props: Props) {
     }
     if (e.button !== 0) return;
     const p = toImage(e.clientX, e.clientY);
+    if (compare === "slider") {
+      setSplit(Math.max(0, Math.min(1, p.x / page.size.w)));
+      setMode({ type: "divider" });
+      return;
+    }
     if (tool === "move") {
       const target = hovered?.rect ?? null;
       if (target && inside(p)) {
@@ -308,7 +331,7 @@ export function Canvas(props: Props) {
   function onPointerMove(e: React.PointerEvent) {
     const p = toImage(e.clientX, e.clientY);
     setPointer(p);
-    if ((tool === "region" || tool === "move") && mode.type === "idle" && inside(p)) {
+    if ((tool === "region" || tool === "move") && compare !== "slider" && mode.type === "idle" && inside(p)) {
       if (!pointer || pointer.x !== p.x || pointer.y !== p.y) ask({ key: pageKey, id: page.id, at: p });
     }
     props.onPointer(inside(p) ? p : null);
@@ -333,6 +356,9 @@ export function Canvas(props: Props) {
       case "drag":
       case "resize":
         setMode({ ...mode, now: p });
+        break;
+      case "divider":
+        setSplit(Math.max(0, Math.min(1, p.x / page.size.w)));
         break;
     }
   }
@@ -449,6 +475,7 @@ export function Canvas(props: Props) {
       className="canvas"
       tabIndex={-1}
       data-tool={tool}
+      data-compare={compare}
       data-panning={mode.type === "pan" || space}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
@@ -461,9 +488,36 @@ export function Canvas(props: Props) {
     >
       <div className="stage" style={{ transform: `translate(${view.ox}px, ${view.oy}px) scale(${view.scale})` }}>
         <img src={pageUrl(page)} width={page.size.w} height={page.size.h} alt={page.title} draggable={false} />
+        {previous && compare !== "off" && (
+          <img
+            className="before"
+            src={previousUrl(page)}
+            width={previous.size.w}
+            height={previous.size.h}
+            alt=""
+            draggable={false}
+            style={{
+              left: beforeX,
+              // Slider: the previous screenshot covers the current one up to the divider.
+              clipPath: compare === "slider" ? `inset(0 ${Math.max(0, previous.size.w - split * page.size.w)}px 0 0)` : undefined,
+            }}
+          />
+        )}
       </div>
 
       <div className="overlay">
+        {previous && compare === "side" && (
+          <>
+            <div className="compare-label" style={{ left: sx(beforeX), top: sy(0) }}>{t("compare.before")}</div>
+            <div className="compare-label now" style={{ left: sx(0), top: sy(0) }}>{t("compare.now")}</div>
+          </>
+        )}
+        {previous && compare === "slider" && (
+          <div className="compare-divider" style={{ left: sx(split * page.size.w), top: sy(0), height: page.size.h * view.scale }}>
+            <span className="compare-label">{t("compare.before")}</span>
+            <span className="compare-label now">{t("compare.now")}</span>
+          </div>
+        )}
         <svg>
           <defs>
             <marker id="arrowhead" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
@@ -494,6 +548,14 @@ export function Canvas(props: Props) {
             <rect {...R(selRect)} fill="none" stroke="var(--move)" strokeWidth={1.5} />
           )}
           {pending && pending.note.kind === "rect" && <rect {...R(pending.note.rect)} fill="var(--accent-soft)" stroke="var(--accent)" strokeWidth={1.5} />}
+          {previous && compare === "side" &&
+            previous.notes.map((n) => {
+              const shift = (p: XY): XY => ({ x: p.x + beforeX, y: p.y });
+              if (n.kind === "arrow" && n.from && n.to) return <g key={`before-${n.id}`} className="before-note">{arrowLine(n.id, shift(n.from as XY), shift(n.to), false)}</g>;
+              if (n.kind === "stroke" && n.points) return <g key={`before-${n.id}`} className="before-note">{strokeLine(n.id, n.points.map(([x, y]) => shift({ x, y })), false)}</g>;
+              const r = n.kind === "move" ? (n.from as Rect | undefined) : n.rect;
+              return r ? <rect key={`before-${n.id}`} className="before-note" {...R({ ...r, x: r.x + beforeX })} fill="none" strokeWidth={1.5} strokeDasharray="4 3" /> : null;
+            })}
           {mode.type === "arrow" && arrowLine("live", mode.a, mode.b, true)}
           {mode.type === "draw" && strokeLine("live", mode.points, true)}
           {pending?.note.kind === "arrow" && arrowLine("pending", pending.note.from, pending.note.to, true)}
@@ -546,11 +608,33 @@ export function Canvas(props: Props) {
           );
         })}
 
+        {previous && compare === "side" &&
+          previous.notes.map((n) => {
+            // On the previous screenshot a moved block is still where it was.
+            const at = pinAt(n.kind === "move" && n.from ? { ...n, rect: n.from as Rect } : n);
+            if (!at) return null;
+            return (
+              <button
+                key={`before-${n.id}`}
+                className="pin canvas-pin before"
+                style={{ left: at.x + beforeX * view.scale, top: at.y }}
+                aria-label={`${t("compare.before")} ${t(`kind.${n.kind}`)} ${n.n}`}
+                onPointerDown={(e) => e.stopPropagation()}
+                onPointerEnter={() => setHoverPin(`before:${n.id}`)}
+                onPointerLeave={() => setHoverPin((h) => (h === `before:${n.id}` ? null : h))}
+              >
+                {n.n}
+              </button>
+            );
+          })}
+
         {!pending &&
           (() => {
             // The comment beside its pin, for the pin under the pointer or the selected note.
-            const n = page.notes.find((x) => x.id === (hoverPin ?? selected));
-            const at = n && pinAt(n);
+            const before = hoverPin?.startsWith("before:") ? previous?.notes.find((x) => `before:${x.id}` === hoverPin) : undefined;
+            const n = before ?? page.notes.find((x) => x.id === (hoverPin ?? selected));
+            const pin = n && pinAt(before && n.kind === "move" && n.from ? { ...n, rect: n.from as Rect } : n);
+            const at = pin && before ? { x: pin.x + beforeX * view.scale, y: pin.y } : pin;
             if (!n || !at || !n.comment) return null;
             const left = Math.min(at.x + 22, size.w - 268);
             return (
@@ -616,7 +700,17 @@ export function Canvas(props: Props) {
         )}
       </div>
 
-      {!pending && <div className="hint">{t(hint[tool])}</div>}
+      {previous && (
+        <div className="compare-bar" role="radiogroup" aria-label={t("compare.title")} title={t("compare.title")} onPointerDown={(e) => e.stopPropagation()}>
+          {(["off", "side", "slider"] as const).map((c) => (
+            <button key={c} role="radio" aria-checked={compare === c} tabIndex={-1} onClick={() => props.onCompare(c)}>
+              {t(`compare.${c}`)}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {!pending && <div className="hint">{compare === "slider" ? t("compare.sliderHint") : t(hint[tool])}</div>}
     </div>
   );
 }

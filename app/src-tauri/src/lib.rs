@@ -429,14 +429,20 @@ fn page_image(app: &tauri::AppHandle, id: &str) -> Option<Vec<u8>> {
     let state = app.state::<AppState>();
     let mut guard = state.open.lock().unwrap();
     let open = guard.as_mut()?;
-    let page = open.review.page(id)?;
-    let key = look(&page.layout);
+    // `<id>/previous` is the screenshot this page replaced.
+    let (page_id, previous) = match id.strip_suffix("/previous") {
+        Some(page_id) => (page_id, true),
+        None => (id, false),
+    };
+    let page = open.review.page(page_id)?;
+    let key = if previous { 0 } else { look(&page.layout) };
     if let Some((k, bytes)) = open.images.get(id) {
         if *k == key {
             return Some(bytes.clone());
         }
     }
     let image = match &page.layout {
+        _ if previous => page.previous.as_ref()?.image.clone(),
         Some(l) if !editstudio_core::layout::layout_movements(l).is_empty() => render_layout(&page.image, l),
         _ => page.image.clone(),
     };

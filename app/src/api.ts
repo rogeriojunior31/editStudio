@@ -32,6 +32,8 @@ export type Page = {
   regions: Region[];
   hasFeedback: boolean;
   look: string;
+  /** The screenshot of the round before, with the notes made on it. */
+  previous: { size: { w: number; h: number }; notes: Note[]; createdAt: string } | null;
 };
 
 export type Session = {
@@ -97,6 +99,13 @@ export function pageUrl(page: Page): string {
   const windows = navigator.userAgent.includes("Windows");
   const base = windows ? "http://page.localhost/" : "page://localhost/";
   return `${base}${encodeURIComponent(page.id)}?v=${page.look}`;
+}
+
+/** The screenshot this page replaced (see `Page.previous`). */
+export function previousUrl(page: Page): string {
+  const windows = navigator.userAgent.includes("Windows");
+  const base = windows ? "http://page.localhost/" : "page://localhost/";
+  return `${base}${encodeURIComponent(page.id)}/previous?v=${encodeURIComponent(page.previous?.createdAt ?? "")}`;
 }
 
 export function asError(e: unknown): ApiError {

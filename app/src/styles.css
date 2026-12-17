@@ -874,3 +874,83 @@ kbd {
   padding: 12px 10px;
   color: var(--text-3);
 }
+
+/* Comparing with the previous round. */
+.stage img.before {
+  position: absolute;
+  top: 0;
+}
+.compare-bar {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow);
+  z-index: 2;
+}
+.compare-bar button {
+  padding: 4px 10px;
+  border-radius: 5px;
+  font-size: 12px;
+  color: var(--text-2);
+}
+.compare-bar button:hover {
+  color: var(--text);
+  background: var(--hover);
+}
+.compare-bar button[aria-checked="true"] {
+  color: var(--text);
+  background: var(--line-strong);
+}
+.compare-label {
+  position: absolute;
+  transform: translateY(calc(-100% - 6px));
+  padding: 1px 7px;
+  border-radius: 4px;
+  font-size: 11px;
+  white-space: nowrap;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  color: var(--text-2);
+}
+.compare-label.now {
+  color: var(--text);
+}
+.compare-divider {
+  position: absolute;
+  width: 2px;
+  margin-left: -1px;
+  background: #fff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.4);
+  pointer-events: none;
+}
+.compare-divider .compare-label {
+  top: 0;
+  right: 8px;
+}
+.compare-divider .compare-label.now {
+  right: auto;
+  left: 8px;
+}
+.canvas[data-compare="slider"] {
+  cursor: ew-resize;
+}
+.before-note {
+  stroke: var(--text-2);
+  opacity: 0.8;
+}
+.before-note line,
+.before-note polyline {
+  stroke: var(--text-2);
+}
+.canvas-pin.before {
+  background: var(--panel);
+  color: var(--text-2);
+  border: 1px solid var(--line);
+}

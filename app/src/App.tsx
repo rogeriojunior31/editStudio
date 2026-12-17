@@ -3,7 +3,7 @@ import { BoxSelect, MoveUpRight, PenLine, Search as CommandIcon, Maximize, Mouse
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { api, asError, type ApiError, type NewNote, type Project, type Rect, type Smart, type XY } from "./api";
-import { Canvas, type Tool } from "./Canvas";
+import { Canvas, type Compare, type Tool } from "./Canvas";
 import { CommandPalette, type Command } from "./CommandPalette";
 import { WindowControls } from "./WindowControls";
 import { NotesPanel } from "./NotesPanel";
@@ -71,6 +71,7 @@ export function App() {
   const [project, setProject] = useState<Project | null>(null);
   const [pageId, setPageId] = useState<string | null>(null);
   const [tool, setTool] = useState<Tool>("region");
+  const [compare, setCompare] = useState<Compare>("off");
   const [selected, setSelected] = useState<string | null>(null);
   const [issues, setIssues] = useState<ApiError["issues"]>();
   const [toast, setToast] = useState<string | null>(null);
@@ -217,6 +218,8 @@ export function App() {
       } else if (!mod && !e.altKey) {
         const tl = TOOLS.find((x) => x.key.toLowerCase() === e.key.toLowerCase());
         if (tl) setTool(tl.id);
+        // C steps through the comparison views, on pages that have a previous round.
+        if (e.key.toLowerCase() === "c" && page?.previous) setCompare((c) => (c === "off" ? "side" : c === "side" ? "slider" : "off"));
         if ((e.key === "Delete" || e.key === "Backspace") && selected && page) {
           run(api.removeNote(page.id, selected));
           setSelected(null);
@@ -239,6 +242,14 @@ export function App() {
 
   const commands: Command[] = [
     ...TOOLS.map((x) => ({ id: `tool-${x.id}`, label: t(x.label), hint: x.key, run: () => setTool(x.id) })),
+    ...(page.previous
+      ? (["side", "slider", "off"] as const).map((c) => ({
+          id: `compare-${c}`,
+          label: `${t("compare.title").replace(/ \(C\)$/, "")}: ${t(`compare.${c}`)}`,
+          hint: "C",
+          run: () => setCompare(c),
+        }))
+      : []),
     ...(canFinish
       ? [
           { id: "finish", label: t("action.finish"), hint: "Ctrl+Enter", run: finish },
@@ -307,6 +318,8 @@ export function App() {
       <Canvas
         page={page}
         tool={tool}
+        compare={compare}
+        onCompare={setCompare}
         selectedId={selected}
         fitSignal={fitSignal}
         onSelect={setSelected}
