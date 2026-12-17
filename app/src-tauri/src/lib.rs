@@ -268,6 +268,21 @@ fn move_block(state: State<AppState>, page: String, from: Box4, to: Box4, commen
     })
 }
 
+/// Shrinks a loosely drawn box to the content inside it, on the page as it looks now.
+#[tauri::command]
+fn snap_rect(state: State<AppState>, page: String, rect: Box4) -> Reply {
+    let guard = state.open.lock().unwrap();
+    let open = guard.as_ref().ok_or_else(none_open)?;
+    let page = open.review.page(&page).ok_or_else(|| json!({ "code": "not_found", "message": "No such page." }))?;
+    let snapped = match &page.layout {
+        Some(l) if !editstudio_core::layout::layout_movements(l).is_empty() => {
+            editstudio_core::detect::snap_to_content(&render_layout(&page.image, l), rect.rect())
+        }
+        _ => editstudio_core::detect::snap_to_content(&page.image, rect.rect()),
+    };
+    Ok(snapped.map_or(Value::Null, notes::rect_json))
+}
+
 fn step(state: &State<AppState>, back: bool) -> Reply {
     let mut guard = state.open.lock().unwrap();
     let open = guard.as_mut().ok_or_else(none_open)?;
@@ -376,6 +391,7 @@ pub fn run() {
             edit_note,
             remove_note,
             move_block,
+            snap_rect,
             undo,
             redo,
             finish,

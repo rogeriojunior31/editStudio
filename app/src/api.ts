@@ -70,6 +70,7 @@ export const api = {
   editNote: (page: string | null, id: string, comment: string) => invoke<Edit>("edit_note", { page, id, comment }),
   removeNote: (page: string | null, id: string) => invoke<Edit>("remove_note", { page, id }),
   moveBlock: (page: string, from: Rect, to: Rect) => invoke<Edit>("move_block", { page, from, to, comment: null }),
+  snapRect: (page: string, rect: Rect) => invoke<Rect | null>("snap_rect", { page, rect }),
   undo: () => invoke<Edit>("undo"),
   redo: () => invoke<Edit>("redo"),
   finish: () => invoke<{ output: string; project: Project }>("finish"),

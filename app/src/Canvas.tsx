@@ -31,6 +31,7 @@ type Props = {
   onSelect(id: string | null): void;
   addNote(note: NewNote, comment: string, ownership?: "child" | "standalone"): Promise<ApiError | null>;
   moveBlock(from: Rect, to: Rect): Promise<ApiError | null>;
+  snapRect(rect: Rect): Promise<Rect | null>;
   onPointer(p: XY | null): void;
   onZoom(z: number): void;
 };
@@ -242,8 +243,11 @@ export function Canvas(props: Props) {
       if (hovered) open({ kind: "region", at: m.at, level: Math.min(level, levels.length - 1) + 1 }, { x: hovered.rect.x, y: hovered.rect.y }, hovered.label);
       else open({ kind: "point", at: m.at }, m.at, t("kind.point"));
     } else if (m.type === "box") {
-      const r = clip(fromCorners(m.a, m.b), page.size.w, page.size.h);
-      if (r.w >= 4 && r.h >= 4) open({ kind: "rect", rect: r }, { x: r.x, y: r.y }, t("kind.region"));
+      let r = clip(fromCorners(m.a, m.b), page.size.w, page.size.h);
+      if (r.w < 4 || r.h < 4) return;
+      // In Select region a loose box snaps to what it surrounds; Alt keeps it exact.
+      if (tool === "region" && !e.altKey) r = (await props.snapRect(r)) ?? r;
+      open({ kind: "rect", rect: r }, { x: r.x, y: r.y }, t("kind.region"));
     } else if (m.type === "drag") {
       const dx = m.now.x - m.start.x;
       const dy = m.now.y - m.start.y;

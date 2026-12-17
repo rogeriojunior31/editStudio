@@ -1,6 +1,7 @@
 //! Region detection ("smart select"): proposes rectangles a user is likely to
 //! want to point at in a screenshot, without needing any DOM or accessibility tree.
 
+mod snap;
 mod table;
 
 use crate::geometry::Rect;
@@ -8,6 +9,7 @@ use crate::target::Target;
 use image::{imageops::FilterType, DynamicImage, RgbImage};
 use serde::{Deserialize, Serialize};
 
+pub use snap::snap_to_content;
 pub use table::detect_table_blocks;
 
 /// A region the user can pick, with what it is and how it was found.

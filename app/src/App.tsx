@@ -138,6 +138,7 @@ export function App() {
   const addNote = (note: NewNote, comment: string, ownership?: "child" | "standalone") =>
     run(api.addNote(page?.id ?? null, note, comment, ownership));
   const moveBlock = (from: Rect, to: Rect) => run(api.moveBlock(page!.id, from, to));
+  const snapRect = (rect: Rect) => api.snapRect(page!.id, rect).catch(() => null);
 
   async function finish() {
     if (sending) return;
@@ -255,6 +256,7 @@ export function App() {
         onSelect={setSelected}
         addNote={addNote}
         moveBlock={moveBlock}
+        snapRect={snapRect}
         onPointer={setPointer}
         onZoom={setZoom}
       />

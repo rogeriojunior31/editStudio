@@ -8,7 +8,7 @@ const en = {
   "tool.point": "Point",
   "tool.box": "Box",
   "tool.move": "Move block",
-  "tool.regionHint": "Click a region to comment · Wheel: bigger or smaller region · Drag: draw a box",
+  "tool.regionHint": "Click a region to comment · Wheel: bigger or smaller region · Drag around something to select just it (Alt: exact box)",
   "tool.pointHint": "Click to drop a point",
   "tool.boxHint": "Drag to draw a box",
   "tool.moveHint": "Drag a block to move it · Drag a handle to resize · Wheel: bigger or smaller block",
