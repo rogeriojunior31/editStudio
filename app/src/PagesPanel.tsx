@@ -37,7 +37,9 @@ export function PagesPanel({ pages, current, onPick, onRemove, onRestore, onComp
   const row = (p: Page) => (
     <div key={p.id} className="page-row">
       <button className="page-item" aria-current={p.id === current} onClick={() => onPick(p.id)} title={`${p.title} (${kept.indexOf(p) + 1})`}>
-        <img className="page-thumb" src={pageUrl(p)} alt="" loading="lazy" draggable={false} />
+        <span className="page-thumb">
+          <img src={pageUrl(p)} alt="" loading="lazy" draggable={false} />
+        </span>
         <div className="page-meta">
           <span className="page-name">{p.title}</span>
           {p.chosen && (

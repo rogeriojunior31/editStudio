@@ -460,15 +460,21 @@ button.page-url:hover .page-url-open {
   flex: none;
 }
 
+/* The page at full width from its top: a tall page is cut at the bottom, a
+   wide one shows whole (its header and left edge always in view). */
 .page-thumb {
   display: block;
   width: 100%;
   aspect-ratio: 16 / 10;
-  object-fit: cover;
-  object-position: top;
+  overflow: hidden;
   border-radius: 4px;
   background: var(--canvas);
   border: 1px solid var(--line);
+}
+.page-thumb img {
+  display: block;
+  width: 100%;
+  height: auto;
 }
 .page-meta {
   display: flex;
