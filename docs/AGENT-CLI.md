@@ -20,7 +20,7 @@ included (`--pretty` indents it). Only `--help` and `--version` print text.
 | 2 | `invalid_arguments` | Bad arguments (`usage` shows the right form), image or id. `pages`/`levels`/`windows` list the valid choices when there are several |
 | 2 | `not_found` | No such page, note, window or monitor |
 | 2 | `parent_unconfirmed` | A box half over a moved block: pass `--child` or `--standalone` |
-| 3 | `ui_unavailable`, `capture_unavailable` | The review app is not installed or would not start / screen capture failed |
+| 3 | `ui_unavailable`, `capture_unavailable`, `browser_not_found`, `page_failed` | The review app is not installed or would not start / screen capture failed |
 | 4 | `busy`, `no_open_session` | Another session is open and still waited on / there is no open session |
 | 5 | `project_not_found`, `invalid_project`, `output_exists`, `io_error` | Project or file problems. Outputs are never overwritten |
 | 5 | `project_locked`, `conflict` | Another process held the project for 30 s / changed it underneath (retry the command) |
@@ -33,6 +33,7 @@ included (`--pretty` indents it). Only `--help` and `--version` print text.
 | Command | What it does |
 | --- | --- |
 | `capture [--window Q \| --monitor N] [--crop X,Y,W,H] --output F.png` | Screenshot a window (id, or part of its title or app name) or a monitor (default: primary). The response's `pixelRatio` is the screen scale: pass it to `new`/`add`. |
+| `capture --url URL [--viewport 1280x800] [--viewport-only] [--scale 1..4] [--wait MS] [--browser PATH] --output F.png` | A web page (http, https or file URL; localhost dev servers too), loaded in a headless Edge or Chrome and taken whole, scrolled through so lazy images load. `--scale 2` for a sharp capture. The response's `context` (final URL and title) goes to `add --context`, `pixelRatio` to `--pixel-ratio`. Pages taller than 16384 device pixels are cut (`source.truncated`). Browser: `--browser`, `EDITSTUDIO_BROWSER`, else the installed Edge/Chrome/Brave. |
 | `windows` | Monitors and windows `capture` can take. |
 | `new <project> --page [ID=]PATH[#TITLE] ... [--title T] [--pixel-ratio R]` | Create a project, pages in order. Ids default to the file name. |
 | `add <project> <image> [--id ID] [--title T] [--after ID] [--context JSON] [--pixel-ratio R]` | Add a page. |
