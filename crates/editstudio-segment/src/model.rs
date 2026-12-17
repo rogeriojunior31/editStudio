@@ -5,23 +5,8 @@ use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
-/// MobileSAM exported to ONNX (MIT; weights Apache-2.0), pinned to one revision.
-const BASE: &str = "https://huggingface.co/Acly/MobileSAM/resolve/0d3b403339b4674a82493d5e97964dd78089ddc8";
-const FILES: [(&str, &str, u64); 2] = [
-    ("mobile_sam_image_encoder.onnx", "580f5fb648ea1062c0aabc26217aed56921985f03f0cbbd852bba81d760cc749", 28_157_093),
-    ("sam_mask_decoder_multi.onnx", "8976b90a87ba50a6a72217a5ff994f7d25ce16f2229fcc1ed259e1294c622ffe", 16_496_559),
-];
-/// Total download size.
-pub const MODEL_BYTES: u64 = FILES[0].2 + FILES[1].2;
-
-/// Where the model lives: per user, shared by every project.
-pub fn model_dir() -> Option<PathBuf> {
-    let base = std::env::var_os("LOCALAPPDATA")
-        .or_else(|| std::env::var_os("XDG_DATA_HOME"))
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local").join("share")))?;
-    Some(base.join("editStudio").join("models").join("mobilesam-0d3b403"))
-}
+use editstudio_core::smart_model::{BASE_URL as BASE, FILES};
+pub use editstudio_core::smart_model::{model_dir, MODEL_BYTES};
 
 pub(crate) fn paths(dir: &Path) -> (PathBuf, PathBuf) {
     (dir.join(FILES[0].0), dir.join(FILES[1].0))

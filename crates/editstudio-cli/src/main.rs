@@ -250,7 +250,8 @@ struct PageArg {
 
 #[derive(Args)]
 struct UiArg {
-    /// Review UI executable, run as `<ui> <project>`. Default: $EDITSTUDIO_UI.
+    /// Review UI executable, run as `<ui> <project>`. Default: $EDITSTUDIO_UI, else the
+    /// editStudio app installed beside this command, else `editstudio-app` on PATH.
     #[arg(long, env = "EDITSTUDIO_UI")]
     ui: Option<PathBuf>,
 }

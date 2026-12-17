@@ -165,8 +165,6 @@ fn cancel_timeout_and_late_submit() {
 fn ui_launch_and_export_errors() {
     let dir = Dir::new("errors");
     let project = setup(&dir);
-    let (code, json) = run(&[&"review", &project, &"--output", &dir.path("f")]);
-    assert_eq!((code, json["error"]["code"].as_str()), (3, Some("ui_unavailable")));
     let (code, json) = run(&[&"review", &project, &"--output", &dir.path("f"), &"--ui", &dir.path("missing-ui.exe")]);
     assert_eq!((code, json["error"]["code"].as_str()), (3, Some("ui_unavailable")));
     assert_eq!(read_session(&project).unwrap().unwrap().status, SessionStatus::Expired);
@@ -351,4 +349,29 @@ fn pixel_ratio_reaches_the_feedback() {
     assert_eq!(run(&[&"export", &p, &"--output", &dir.path("out")]).0, 0);
     let feedback: Value = serde_json::from_str(&std::fs::read_to_string(dir.path("out/feedback.json")).unwrap()).unwrap();
     assert_eq!(feedback["pages"][0]["pixelRatio"], 2.0);
+}
+
+/// Runs a copy of the command from `bin`, with nothing on PATH.
+fn doctor_from(bin: &std::path::Path) -> Value {
+    let exe = bin.join(if cfg!(windows) { "editstudio.exe" } else { "editstudio" });
+    std::fs::copy(env!("CARGO_BIN_EXE_editstudio"), &exe).unwrap();
+    let out = Command::new(&exe).arg("doctor").env_remove("EDITSTUDIO_UI").env("PATH", "").output().unwrap();
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+
+#[test]
+fn review_finds_the_app_installed_beside_the_command() {
+    let dir = Dir::new("install");
+    let bin = dir.path("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+
+    let json = doctor_from(&bin);
+    assert_eq!(json["ui"]["path"], Value::Null);
+    assert!(json["problems"][0].as_str().unwrap().contains("not installed"));
+
+    let app = bin.join(if cfg!(windows) { "editstudio-app.exe" } else { "editstudio-app" });
+    std::fs::write(&app, b"app").unwrap();
+    let json = doctor_from(&bin);
+    assert_eq!(json["ui"]["source"], "installed");
+    assert_eq!(json["ui"]["path"].as_str().map(std::path::PathBuf::from), Some(app));
 }

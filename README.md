@@ -21,11 +21,26 @@ Mark up screenshots and hand precise, visual feedback to an AI agent.
 - `crates/editstudio-cli`: the `editstudio` command agents run, see
   [docs/AGENT-CLI.md](docs/AGENT-CLI.md)
 
+- `crates/editstudio-segment`: smart select, the object under the pointer on
+  any image, with MobileSAM run locally (downloaded on first use)
+- `app`: the review app (Tauri + React) that `editstudio review` opens
+
 - `skills/editstudio`: the agent skill that runs review rounds. Copy the
   folder into your agent's skills directory (for Claude Code:
   `~/.claude/skills/editstudio`).
 
 Building a review UI? Follow [docs/UI-PROTOCOL.md](docs/UI-PROTOCOL.md).
+
+## Install (Windows)
+
+Needs Rust and Node.js. From the repo:
+
+```powershell
+scripts\install.ps1
+```
+
+It installs the `editstudio` command, the review app beside it and the Claude
+Code skill, then runs `editstudio doctor`.
 
 ## Develop
 

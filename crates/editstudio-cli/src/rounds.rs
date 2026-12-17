@@ -313,15 +313,31 @@ fn launch(ui: &Path, project: &Path) -> Result<(), Failure> {
 }
 
 fn no_ui() -> Failure {
-    Failure::new("ui_unavailable", 3, "no review UI configured: pass --ui <exe>, set EDITSTUDIO_UI, or use --no-launch")
+    Failure::new(
+        "ui_unavailable",
+        3,
+        "the editStudio app is not installed: run scripts/install.ps1 from the editStudio repo, pass --ui <exe>, or use --no-launch",
+    )
+}
+
+const APP: &str = if cfg!(windows) { "editstudio-app.exe" } else { "editstudio-app" };
+
+/// The review UI to launch and where it came from: `--ui`/`EDITSTUDIO_UI`,
+/// else the editStudio app installed beside this command, else on PATH.
+pub fn resolve_ui(given: Option<PathBuf>) -> Option<(PathBuf, &'static str)> {
+    if let Some(ui) = given {
+        return Some((ui, "configured"));
+    }
+    let beside = std::env::current_exe().ok().and_then(|exe| exe.parent().map(|d| d.join(APP)));
+    if let Some(app) = beside.filter(|a| a.is_file()) {
+        return Some((app, "installed"));
+    }
+    let app = PathBuf::from("editstudio-app");
+    which(&app).then_some((app, "path"))
 }
 
 pub fn review(project: &Path, output: &Path, timeout: u64, ui: Option<PathBuf>, no_launch: bool) -> Outcome {
-    let ui = match (ui, no_launch) {
-        (_, true) => None,
-        (Some(ui), false) => Some(ui),
-        (None, false) => return Err(no_ui()),
-    };
+    let ui = if no_launch { None } else { Some(resolve_ui(ui).ok_or_else(no_ui)?.0) };
     let session = start_session(project, output)?;
     if let Some(ui) = ui {
         let project = absolute(project)?;
@@ -343,7 +359,7 @@ pub fn wait(project: &Path, timeout: u64) -> Outcome {
 
 pub fn open(project: &Path, ui: Option<PathBuf>) -> Outcome {
     load_project(project)?;
-    let ui = ui.ok_or_else(no_ui)?;
+    let ui = resolve_ui(ui).ok_or_else(no_ui)?.0;
     let project = absolute(project)?;
     launch(&ui, &project)?;
     Ok(json!({ "project": project, "ui": ui }))
@@ -375,10 +391,12 @@ fn home() -> Option<PathBuf> {
 pub fn doctor(ui: Option<PathBuf>) -> Outcome {
     let skill = home().map(|h| h.join(".claude").join("skills").join("editstudio").join("SKILL.md"));
     let monitors = xcap::Monitor::all().map(|m| m.len()).ok();
-    let ui_ok = ui.as_ref().is_some_and(|u| u.is_file() || which(u));
+    let ui = resolve_ui(ui);
+    let ui_ok = ui.as_ref().is_some_and(|(u, _)| u.is_file() || which(u));
+    let smart = editstudio_core::smart_model::model_present();
     let mut problems = Vec::new();
     if ui.is_none() {
-        problems.push("no review UI configured (EDITSTUDIO_UI): `review` needs --no-launch");
+        problems.push("the editStudio app is not installed (scripts/install.ps1): `review` needs --no-launch");
     } else if !ui_ok {
         problems.push("the configured review UI was not found");
     }
@@ -391,7 +409,8 @@ pub fn doctor(ui: Option<PathBuf>) -> Outcome {
     Ok(json!({
         "version": env!("CARGO_PKG_VERSION"),
         "executable": std::env::current_exe().ok(),
-        "ui": { "configured": ui, "found": ui_ok },
+        "ui": { "path": ui.as_ref().map(|u| &u.0), "source": ui.as_ref().map(|u| u.1), "found": ui_ok },
+        "smartSelect": { "modelDownloaded": smart, "note": if smart { "ready" } else { "the app downloads the model (~45 MB) the first time it opens" } },
         "skill": { "path": skill, "installed": skill.as_ref().is_some_and(|s| s.is_file()) },
         "capture": { "available": monitors.is_some(), "monitors": monitors },
         "problems": problems,

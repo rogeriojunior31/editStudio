@@ -6,7 +6,7 @@ talk to each other directly.
 
 ## Launch
 
-The agent runs `editstudio review <project> --output <folder> --ui <your-exe>`.
+The agent runs `editstudio review <project> --output <folder>`; to use your own UI instead of the editStudio app, it adds `--ui <your-exe>` (or the user sets `EDITSTUDIO_UI`).
 The CLI writes `<project>/session.json` with `"status": "open"`, then starts
 `<your-exe> <absolute-project-folder>`. `editstudio open <project>` starts the UI
 the same way with no session (the person just keeps working).

@@ -20,7 +20,7 @@ included (`--pretty` indents it). Only `--help` and `--version` print text.
 | 2 | `invalid_arguments` | Bad arguments (`usage` shows the right form), image or id. `pages`/`levels`/`windows` list the valid choices when there are several |
 | 2 | `not_found` | No such page, note, window or monitor |
 | 2 | `parent_unconfirmed` | A box half over a moved block: pass `--child` or `--standalone` |
-| 3 | `ui_unavailable`, `capture_unavailable` | No review UI configured or it would not start / screen capture failed |
+| 3 | `ui_unavailable`, `capture_unavailable` | The review app is not installed or would not start / screen capture failed |
 | 4 | `busy`, `no_open_session` | Another session is open and still waited on / there is no open session |
 | 5 | `project_not_found`, `invalid_project`, `output_exists`, `io_error` | Project or file problems. Outputs are never overwritten |
 | 5 | `project_locked`, `conflict` | Another process held the project for 30 s / changed it underneath (retry the command) |
@@ -54,8 +54,11 @@ overwrite each other. `--pixel-ratio` (screenshot pixels per CSS/logical pixel,
 2 on most HiDPI screens) travels to the feedback so coordinates can be mapped back.
 `--page` may be omitted when the project has one page. `--output` must not
 exist: every round gets a new folder, so an old round is never mistaken for the
-new one. `--timeout` defaults to 1800 seconds (1–86400). The UI is `--ui <exe>`
-or `EDITSTUDIO_UI`, started as `<exe> <project-folder>`.
+new one. `--timeout` defaults to 1800 seconds (1–86400). The UI is `--ui <exe>`,
+else `EDITSTUDIO_UI`, else the editStudio app installed beside the command
+(`scripts/install.ps1`), else `editstudio-app` on PATH; it is started as
+`<exe> <project-folder>`. `doctor` reports which one (`ui.source`) and whether the
+smart select model is downloaded yet.
 
 ## A review round
 
