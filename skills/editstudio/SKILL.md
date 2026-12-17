@@ -15,8 +15,8 @@ Handed a feedback bundle directly? Go to step 5.
 ## Steps
 
 1. **Check the setup.** Run `editstudio doctor`. If the command is missing, tell
-   the user and stop (install: `cargo install --path crates/editstudio-cli` in the
-   editStudio repo). Done when it answers; keep its `problems` in mind.
+   the user and stop (install: `scripts\install.ps1` in the editStudio repo, which
+   also installs the review app). Done when it answers; keep its `problems` in mind.
 
 2. **Capture.** Run the project and take real screenshots (PNG) of every page in
    scope: all reachable pages when asked to review "the project", otherwise the
@@ -39,10 +39,10 @@ Handed a feedback bundle directly? Go to step 5.
 
 4. **Review.** Start
    `editstudio review .editstudio/<review-name> --output .editstudio/<review-name>-round-<N>`
-   with a new `--output` every round (add `--ui <path>` when the user names their
-   review UI), **in the background** when your shell
+   with a new `--output` every round, **in the background** when your shell
    supports it (Claude Code: `run_in_background`), and tell the person the
-   review is open. You are notified when it exits (up to 30 minutes): end your
+   review is open: the editStudio app opens on their screen by itself (pass
+   `--ui <exe>` only when the user names a different review UI). You are notified when it exits (up to 30 minutes): end your
    turn or do other work meanwhile, rather than polling its output.
    Without background runs, use your longest tool timeout and, each time the call
    times out, run `editstudio wait .editstudio/<review-name>` to resume. Done when
@@ -50,7 +50,7 @@ Handed a feedback bundle directly? Go to step 5.
 
    | `error.code` | What to do |
    | --- | --- |
-   | `ui_unavailable` | No UI configured. Tell the user; with their OK, rerun with `--no-launch` and let them open the project in their editStudio UI. |
+   | `ui_unavailable` | The app is not installed. Tell the user to run `scripts\install.ps1` from the editStudio repo, then rerun; or, with their OK, rerun with `--no-launch` and let them open the project folder in editStudio. |
    | `cancelled`, `timeout` | No feedback this round. Report it and wait for the user. |
    | `busy` | Another agent is waiting on this project. Tell the user; use another review name only if they say so. |
    | `conflict`, `project_locked` | Run the same command again. |
