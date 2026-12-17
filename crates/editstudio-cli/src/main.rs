@@ -194,6 +194,23 @@ enum Command {
         #[arg(long, value_name = "MS", default_value_t = 500)]
         wait: u64,
     },
+    /// Sign in for web captures: opens URL in a normal browser window, on editStudio's own
+    /// profile, and waits until the person signs in and closes it. Later captures with that
+    /// browser are signed in. The person's everyday browser profile is never touched.
+    Login {
+        /// The page to sign in on.
+        #[arg(required_unless_present = "forget")]
+        url: Option<String>,
+        /// Delete the kept sign-ins instead.
+        #[arg(long, conflicts_with = "url")]
+        forget: bool,
+        /// Browser to sign in with: captures use the same one (default: the default browser).
+        #[arg(long, env = "EDITSTUDIO_BROWSER")]
+        browser: Option<PathBuf>,
+        /// Seconds to wait for the window to be closed.
+        #[arg(long, default_value_t = 900)]
+        timeout: u64,
+    },
     /// Remove a page.
     Remove { project: PathBuf, id: String },
     /// Pages, note counts and the review session.
@@ -536,6 +553,17 @@ fn run(command: Command) -> (String, Outcome) {
             let args = rounds::AddArgs { id, title, replace, context, after, pixel_ratio, last_review };
             let loaded = web.page(String::new()).and_then(|web| rounds::load(&image, &sheet.sheet(), &web));
             ("add", loaded.and_then(|loaded| change(&project, |r| rounds::add(r, &image, loaded, args))))
+        }
+        C::Login { url, forget, browser, timeout } => {
+            let result = match url {
+                _ if forget => editstudio_cli::web::forget(browser),
+                Some(url) if editstudio_cli::web::is_url(&url) => {
+                    editstudio_cli::web::login(&url, browser, std::time::Duration::from_secs(timeout))
+                }
+                Some(url) => Err(Failure::invalid(format!("expected an http, https or file URL (got {url:?})"))),
+                None => unreachable!("clap requires a URL"),
+            };
+            ("login", result)
         }
         C::Recapture { project, pages, browser, wait } => ("recapture", recapture(&project, &pages, browser, wait)),
         C::Remove { project, id } => ("remove", change(&project, |r| rounds::remove(r, &id))),

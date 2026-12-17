@@ -64,6 +64,9 @@ pub fn describe(page: &Page, shot: &Shot) -> Value {
     if page.theme != Theme::System {
         source["theme"] = json!(if page.theme == Theme::Dark { "dark" } else { "light" });
     }
+    if shot.signed_in {
+        source["signedIn"] = json!(true);
+    }
     if shot.truncated {
         source["truncated"] = json!("the page is taller than one capture holds: the bottom was cut");
     }
@@ -121,6 +124,8 @@ pub struct Shot {
     pub truncated: bool,
     /// The page was still loading when the time ran out.
     pub slow: bool,
+    /// Taken with the sign-ins of `editstudio login`.
+    pub signed_in: bool,
 }
 
 /// Longest the page may take to load before it is taken as it is.
@@ -213,7 +218,8 @@ pub fn installed_browser() -> Option<Value> {
         Kind::Chromium => "chromium",
         Kind::Firefox => "firefox",
     };
-    Some(json!({ "path": path.display().to_string(), "kind": kind }))
+    let signed_in = signed_in_dir(&path).is_some_and(|d| d.is_dir());
+    Some(json!({ "path": path.display().to_string(), "kind": kind, "signedIn": signed_in }))
 }
 
 /// A registry value (`None`: the key's default value) on Windows.
@@ -284,7 +290,69 @@ impl Drop for Browser {
     }
 }
 
-fn new_profile() -> Result<PathBuf, Failure> {
+/// Where `editstudio login` keeps a browser's sign-ins: one profile per
+/// browser program (profiles of one browser do not open in another).
+pub fn signed_in_dir(browser: &Path) -> Option<PathBuf> {
+    let base = std::env::var_os("LOCALAPPDATA")
+        .or_else(|| std::env::var_os("XDG_DATA_HOME"))
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local").join("share")))?;
+    let stem = browser.file_stem().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
+    // One program, one folder, however its path was written (C:/x, C:\x, c:\X).
+    let full = std::fs::canonicalize(browser).unwrap_or_else(|_| browser.to_path_buf());
+    let mut key = full.to_string_lossy().trim_start_matches(r"\\?\").to_lowercase();
+    if cfg!(windows) {
+        key = key.replace('/', "\\");
+    }
+    // FNV-1a: the same folder for the same program on every run and build.
+    let hash = key
+        .bytes()
+        .fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3));
+    Some(base.join("editStudio").join("browser").join(format!("{stem}-{:08x}", hash as u32)))
+}
+
+/// Copies a signed-in profile for one capture, leaving out caches (large,
+/// rebuilt on their own) and the locks of a browser that may still have it open.
+fn copy_profile(from: &Path, to: &Path) {
+    const SKIP: &[&str] = &[
+        "cache", "cache2", "code cache", "gpucache", "grshadercache", "shadercache", "dawncache",
+        "graphitedawncache", "dawngraphitecache", "dawnwebgpucache", "startupcache", "crashpad",
+        "crash reports", "minidumps", "thumbnails", "safe browsing", "optimizationguidepredictionmodels",
+        "component_crx_cache", "parent.lock", "lock", ".parentlock", "singletonlock", "singletoncookie",
+        "singletonsocket", "lockfile",
+    ];
+    let Ok(entries) = std::fs::read_dir(from) else { return };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_lowercase();
+        if SKIP.contains(&name.as_str()) {
+            continue;
+        }
+        let target = to.join(entry.file_name());
+        match entry.file_type() {
+            Ok(t) if t.is_dir() => {
+                if std::fs::create_dir_all(&target).is_ok() {
+                    copy_profile(&entry.path(), &target);
+                }
+            }
+            // A file the browser holds open is skipped: the rest still signs in.
+            Ok(t) if t.is_file() => drop(std::fs::copy(entry.path(), &target)),
+            _ => {}
+        }
+    }
+}
+
+/// A throwaway profile for one browser start, with `browser`'s sign-ins when
+/// `editstudio login` made some; true when it has them.
+fn new_profile(browser: &Path) -> Result<(PathBuf, bool), Failure> {
+    let profile = empty_profile()?;
+    let signed_in = signed_in_dir(browser).filter(|dir| dir.is_dir());
+    if let Some(dir) = &signed_in {
+        copy_profile(dir, &profile);
+    }
+    Ok((profile, signed_in.is_some()))
+}
+
+fn empty_profile() -> Result<PathBuf, Failure> {
     // Pages load side by side: the counter keeps their profiles apart.
     static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -438,7 +506,8 @@ pub fn take_all(pages: &[Page]) -> Vec<Result<Shot, Failure>> {
             }
             Ok(mut driver) => {
                 for i in indexes {
-                    let shot = driver.take(&pages[i]).map(|shot| Shot { browser: path.clone(), ..shot });
+                    let signed_in = driver.signed_in;
+                    let shot = driver.take(&pages[i]).map(|shot| Shot { browser: path.clone(), signed_in, ..shot });
                     results[i] = Some(shot);
                 }
             }
@@ -451,6 +520,7 @@ pub fn take_all(pages: &[Page]) -> Vec<Result<Shot, Failure>> {
 struct Driver {
     kind: Kind,
     socket: Socket,
+    signed_in: bool,
     /// Dropped after `socket`, which asks it to close first.
     _browser: Browser,
 }
@@ -485,7 +555,7 @@ impl Driver {
     }
 
     fn open_chromium(path: &Path, viewport: (u32, u32)) -> Result<Self, Failure> {
-        let profile = new_profile()?;
+        let (profile, signed_in) = new_profile(path)?;
         let child = Command::new(path)
             .arg("--headless=new")
             .arg("--remote-debugging-port=0")
@@ -523,11 +593,11 @@ impl Driver {
             std::thread::sleep(Duration::from_millis(50));
         };
         let socket = Socket::connect(&endpoint)?;
-        Ok(Self { kind: Kind::Chromium, socket, _browser: browser })
+        Ok(Self { kind: Kind::Chromium, socket, signed_in, _browser: browser })
     }
 
     fn open_firefox(path: &Path, viewport: (u32, u32), theme: Theme) -> Result<Self, Failure> {
-        let profile = new_profile()?;
+        let (profile, signed_in) = new_profile(path)?;
         let mut prefs = FIREFOX_PREFS.to_owned();
         if theme != Theme::System {
             // 0 dark, 1 light: what pages see as prefers-color-scheme.
@@ -569,7 +639,7 @@ impl Driver {
             "session.subscribe",
             json!({ "events": ["network.beforeRequestSent", "network.responseCompleted", "network.fetchError"] }),
         )?;
-        Ok(Self { kind: Kind::Firefox, socket, _browser: browser })
+        Ok(Self { kind: Kind::Firefox, socket, signed_in, _browser: browser })
     }
 
     fn take(&mut self, page: &Page) -> Result<Shot, Failure> {
@@ -669,6 +739,7 @@ impl Driver {
             browser: PathBuf::new(),
             truncated,
             slow: !quiet,
+            signed_in: false,
         })
     }
 
@@ -750,13 +821,76 @@ impl Driver {
             }),
         )?;
         let image = decode(&shot["data"])?;
-        Ok(Shot { image, title, url, browser: PathBuf::new(), truncated, slow: !quiet })
+        Ok(Shot { image, title, url, browser: PathBuf::new(), truncated, slow: !quiet, signed_in: false })
     }
+}
+
+/// Opens `url` in a normal window of the browser, on editStudio's own profile
+/// for it, for the person to sign in; returns when they close the window.
+/// Later captures with that browser start from a copy of the profile.
+pub fn login(url: &str, browser: Option<PathBuf>, timeout: Duration) -> Result<Value, Failure> {
+    let path = find_browser(browser)?;
+    let dir = signed_in_dir(&path).ok_or_else(|| Failure::io("no folder for browser profiles (LOCALAPPDATA/HOME unset)"))?;
+    std::fs::create_dir_all(&dir).map_err(|e| Failure::io(format!("{}: {e}", dir.display())))?;
+    let mut command = Command::new(&path);
+    match kind_of(&path) {
+        Kind::Firefox => {
+            std::fs::write(dir.join("user.js"), FIREFOX_PREFS).map_err(|e| Failure::io(format!("{}: {e}", dir.display())))?;
+            // --wait-for-browser: on Windows the first firefox.exe hands over and exits.
+            command.args(["--no-remote", "--new-instance", "--wait-for-browser", "--profile"]).arg(&dir);
+        }
+        Kind::Chromium => {
+            command.arg(format!("--user-data-dir={}", dir.display())).args(["--no-first-run", "--no-default-browser-check"]);
+        }
+    }
+    let mut child = command
+        .arg(url)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| not_started(&path, e))?;
+    let start = Instant::now();
+    loop {
+        if matches!(child.try_wait(), Ok(Some(_))) {
+            break;
+        }
+        if start.elapsed() > timeout {
+            return Err(Failure::new(
+                "timeout",
+                7,
+                "the sign-in window is still open: close it when signed in, then run login again or capture",
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    Ok(json!({ "browser": path.display().to_string(), "profile": dir.display().to_string(), "signedIn": true }))
+}
+
+/// Deletes the sign-ins `login` kept for the browser.
+pub fn forget(browser: Option<PathBuf>) -> Result<Value, Failure> {
+    let path = find_browser(browser)?;
+    let dir = signed_in_dir(&path).ok_or_else(|| Failure::io("no folder for browser profiles"))?;
+    let existed = dir.is_dir();
+    if existed {
+        std::fs::remove_dir_all(&dir).map_err(|e| Failure::io(format!("{}: {e} (is its sign-in window still open?)", dir.display())))?;
+    }
+    Ok(json!({ "browser": path.display().to_string(), "forgotten": existed }))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_browser_keeps_one_sign_in_folder_however_its_path_is_written() {
+        let exe = std::env::current_exe().unwrap();
+        let other = PathBuf::from(exe.to_string_lossy().replace('\\', "/").to_uppercase());
+        if cfg!(windows) {
+            assert_eq!(signed_in_dir(&exe), signed_in_dir(&other));
+        }
+        assert_ne!(signed_in_dir(&exe), signed_in_dir(Path::new("/elsewhere/firefox")));
+    }
 
     #[test]
     fn firefox_and_its_forks_are_driven_over_bidi() {
