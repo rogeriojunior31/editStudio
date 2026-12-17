@@ -51,9 +51,7 @@ const BLUE: u32 = 0x3070e0;
 const AMBER: u32 = 0xf0b030;
 
 fn source_image() -> RgbaImage {
-    let mut img = RgbaImage::from_fn(160, 120, |x, y| {
-        Rgba([((x * 13) % 256) as u8, ((y * 17) % 256) as u8, ((x + y) % 256) as u8, 255])
-    });
+    let mut img = RgbaImage::from_fn(160, 120, |x, y| Rgba([((x * 13) % 256) as u8, ((y * 17) % 256) as u8, ((x + y) % 256) as u8, 255]));
     for (x0, y0, c) in [(10, 10, RED), (40, 10, GREEN), (10, 30, BLUE), (40, 30, AMBER)] {
         for y in y0..y0 + 20 {
             for x in x0..x0 + 30 {
@@ -297,10 +295,7 @@ fn transforming_a_parent_preserves_child_relationships() {
             continue;
         }
         let d = p.destination;
-        assert_rect(
-            after.destination,
-            rf(new.x + (d.x - old.x) * 1.5, new.y + (d.y - old.y) * 1.5, d.w * 1.5, d.h * 1.5),
-        );
+        assert_rect(after.destination, rf(new.x + (d.x - old.x) * 1.5, new.y + (d.y - old.y) * 1.5, d.w * 1.5, d.h * 1.5));
     }
     validate_layout(&state, CANVAS).unwrap();
 }
@@ -472,18 +467,12 @@ fn choices_include_every_containing_region() {
     assert!(layout_choices(&state, 120.0, 100.0, true).is_empty());
     assert!(layout_choices(&state, 30.0, 40.0, true).iter().all(|c| c.label != "3"));
     add_layout_region(&mut state, rf(10.0, 30.0, 20.0, 20.0), "manual 3").unwrap().unwrap();
-    let same = layout_choices(&state, 20.0, 40.0, true)
-        .iter()
-        .filter(|c| c.bounds.fuzzy_eq(&rf(10.0, 30.0, 20.0, 20.0)))
-        .count();
+    let same = layout_choices(&state, 20.0, 40.0, true).iter().filter(|c| c.bounds.fuzzy_eq(&rf(10.0, 30.0, 20.0, 20.0))).count();
     assert_eq!(same, 2);
 }
 
 fn opposite_corner(r: RectF, handle: usize) -> (f64, f64) {
-    (
-        if handle == 0 || handle == 6 { r.right() } else { r.left() },
-        if handle == 0 || handle == 2 { r.bottom() } else { r.top() },
-    )
+    (if handle == 0 || handle == 6 { r.right() } else { r.left() }, if handle == 0 || handle == 2 { r.bottom() } else { r.top() })
 }
 
 fn close(a: (f64, f64), b: (f64, f64)) -> bool {
@@ -576,12 +565,7 @@ fn subpixel_children_keep_size_when_moved_or_resized() {
 
 #[test]
 fn subpixel_handles_never_jump_or_invert_at_canvas_edges() {
-    for before in [
-        rf(0.0, 0.0, 0.4, 0.7),
-        rf(159.6, 0.0, 0.4, 0.7),
-        rf(0.0, 119.3, 0.4, 0.7),
-        rf(159.6, 119.3, 0.4, 0.7),
-    ] {
+    for before in [rf(0.0, 0.0, 0.4, 0.7), rf(159.6, 0.0, 0.4, 0.7), rf(0.0, 119.3, 0.4, 0.7), rf(159.6, 119.3, 0.4, 0.7)] {
         for handle in 0..8 {
             assert_rect(resize_layout_rect(before, 0.0, 0.0, handle, CANVAS).unwrap(), before);
             for (dx, dy) in [(1000.0, 1000.0), (-1000.0, -1000.0), (1000.0, -1000.0), (-1000.0, 1000.0)] {
@@ -696,10 +680,7 @@ fn minimal_changes_only_keep_actual_transforms() {
     assert!(changes(&state).is_empty());
     let cell = group_id(&state, "1");
     transform_layout_group(&mut state, &cell, rf(90.0, 70.0, 30.0, 20.0));
-    assert_eq!(
-        changes(&state),
-        vec![LayoutChange { from: rf(10.0, 10.0, 30.0, 20.0), to: rf(90.0, 70.0, 30.0, 20.0) }]
-    );
+    assert_eq!(changes(&state), vec![LayoutChange { from: rf(10.0, 10.0, 30.0, 20.0), to: rf(90.0, 70.0, 30.0, 20.0) }]);
     transform_layout_group(&mut state, &cell, rf(10.0, 10.0, 30.0, 20.0));
     assert!(changes(&state).is_empty());
     assert_eq!(render(&state), source_image());
@@ -788,8 +769,7 @@ fn detected_tables_survive_layout_and_choices() {
     let state = layout(Size::new(800, 600), &candidates);
     validate_layout(&state, Size::new(800, 600)).unwrap();
     assert_eq!(render_layout(&img, &state), img);
-    let whole = layout_choices(&state, 330.0, 210.0, true)
-        .iter()
-        .any(|c| (c.bounds.w - 600.0).abs() < 3.0 && (c.bounds.h - 400.0).abs() < 3.0);
+    let whole =
+        layout_choices(&state, 330.0, 210.0, true).iter().any(|c| (c.bounds.w - 600.0).abs() < 3.0 && (c.bounds.h - 400.0).abs() < 3.0);
     assert!(whole);
 }

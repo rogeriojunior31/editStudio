@@ -3,8 +3,8 @@
 
 use editstudio_core::geometry::{Point, Rect};
 use editstudio_segment::{model_dir, PageIndex, Segmenter};
-use std::sync::Arc;
 use image::{Rgba, RgbaImage};
+use std::sync::Arc;
 
 /// Two sprites on a textured floor, close to each other.
 fn scene() -> RgbaImage {

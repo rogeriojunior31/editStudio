@@ -175,12 +175,7 @@ impl RectF {
         if o.is_null() {
             return *self;
         }
-        RectF::from_corners(
-            self.left().min(o.left()),
-            self.top().min(o.top()),
-            self.right().max(o.right()),
-            self.bottom().max(o.bottom()),
-        )
+        RectF::from_corners(self.left().min(o.left()), self.top().min(o.top()), self.right().max(o.right()), self.bottom().max(o.bottom()))
     }
 
     /// Whether `o` lies fully inside (edges inclusive). False for null rectangles.

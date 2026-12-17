@@ -100,10 +100,7 @@ impl Affine {
     }
 
     fn matches(&self, o: &Affine) -> bool {
-        (self.sx - o.sx).abs() < 1e-8
-            && (self.sy - o.sy).abs() < 1e-8
-            && (self.tx - o.tx).abs() < 1e-8
-            && (self.ty - o.ty).abs() < 1e-8
+        (self.sx - o.sx).abs() < 1e-8 && (self.sy - o.sy).abs() < 1e-8 && (self.tx - o.tx).abs() < 1e-8 && (self.ty - o.ty).abs() < 1e-8
     }
 }
 
@@ -117,12 +114,7 @@ fn note_transform(before: &LayoutPiece, after: &LayoutPiece) -> Affine {
     let (bs, bd, as_, ad) = (before.source, before.destination, after.source, after.destination);
     let sx = ad.w / as_.w * bs.w / bd.w;
     let sy = ad.h / as_.h * bs.h / bd.h;
-    Affine {
-        sx,
-        sy,
-        tx: ad.x + (bs.x - as_.x) * ad.w / as_.w - bd.x * sx,
-        ty: ad.y + (bs.y - as_.y) * ad.h / as_.h - bd.y * sy,
-    }
+    Affine { sx, sy, tx: ad.x + (bs.x - as_.x) * ad.w / as_.w - bd.x * sx, ty: ad.y + (bs.y - as_.y) * ad.h / as_.h - bd.y * sy }
 }
 
 /// Parts of `rect` not covered by `covered` (up to four rectangles).
@@ -231,12 +223,7 @@ fn rectangle_note_transform(rectangle: RectF, ordered: &[&LayoutPiece], corr: &C
 /// A box drawn by selecting a fractional component is that component's integer
 /// enclosure. Only that exact enclosure follows the component; the true bounds
 /// are re-enclosed after mapping to avoid drift.
-fn quantized_component_rectangle(
-    rectangle: Rect,
-    before: &LayoutState,
-    ordered: &[&LayoutPiece],
-    corr: &Correspondence,
-) -> Option<Rect> {
+fn quantized_component_rectangle(rectangle: Rect, before: &LayoutState, ordered: &[&LayoutPiece], corr: &Correspondence) -> Option<Rect> {
     let mut result: Option<Rect> = None;
     let mut shared: Option<Affine> = None;
     let (cx, cy) = RectF::from(rectangle).center();
@@ -294,12 +281,7 @@ pub fn movement_annotation_destination(note: &Note, layout: &LayoutState) -> Opt
             continue;
         }
         let (sx, sy) = (piece.destination.w / piece.source.w, piece.destination.h / piece.source.h);
-        let current = Affine {
-            sx,
-            sy,
-            tx: piece.destination.x - piece.source.x * sx,
-            ty: piece.destination.y - piece.source.y * sy,
-        };
+        let current = Affine { sx, sy, tx: piece.destination.x - piece.source.x * sx, ty: piece.destination.y - piece.source.y * sy };
         if transform.is_some_and(|t| !t.matches(&current)) {
             return None;
         }
@@ -544,9 +526,5 @@ pub fn normalize_note_parents(notes: &mut Vec<Note>, layout: Option<&LayoutState
 pub fn unconfirmed_parents(notes: &[Note], layout: Option<&LayoutState>) -> Vec<String> {
     let mut normalized = notes.to_vec();
     normalize_parent_links(&mut normalized, layout);
-    normalized
-        .iter()
-        .filter(|n| n.parent.is_some_and(|p| p.state == ParentState::Unknown))
-        .map(|n| n.id.clone())
-        .collect()
+    normalized.iter().filter(|n| n.parent.is_some_and(|p| p.state == ParentState::Unknown)).map(|n| n.id.clone()).collect()
 }

@@ -198,11 +198,8 @@ fn launch_path(state: State<AppState>) -> Option<PathBuf> {
 
 #[tauri::command]
 fn open_project(state: State<AppState>, path: PathBuf) -> Reply {
-    let path = if path.file_name().is_some_and(|n| n == PROJECT_FILE) {
-        path.parent().map(Path::to_path_buf).unwrap_or(path)
-    } else {
-        path
-    };
+    let path =
+        if path.file_name().is_some_and(|n| n == PROJECT_FILE) { path.parent().map(Path::to_path_buf).unwrap_or(path) } else { path };
     let open = load(&path)?;
     let v = view(&open);
     state.smart.start();
@@ -413,7 +410,9 @@ fn finish(state: State<AppState>) -> Reply {
             // The agent changed the project: show the person the latest state first.
             let fresh = load(&open.dir)?;
             open.review = fresh.review;
-            Err(json!({ "code": "conflict", "message": "The project changed while you were finishing. Check it and finish again.", "project": view(open) }))
+            Err(
+                json!({ "code": "conflict", "message": "The project changed while you were finishing. Check it and finish again.", "project": view(open) }),
+            )
         }
         Err(e) => Err(session_failure(e)),
     }
@@ -491,11 +490,9 @@ pub fn run() {
         .register_uri_scheme_protocol("page", |ctx, request| {
             let id = request.uri().path().trim_start_matches('/').to_owned();
             match page_image(ctx.app_handle(), &id) {
-                Some(bytes) => Response::builder()
-                    .header("Content-Type", "image/png")
-                    .header("Cache-Control", "no-store")
-                    .body(bytes)
-                    .unwrap(),
+                Some(bytes) => {
+                    Response::builder().header("Content-Type", "image/png").header("Cache-Control", "no-store").body(bytes).unwrap()
+                }
                 None => Response::builder().status(404).body(Vec::new()).unwrap(),
             }
         })

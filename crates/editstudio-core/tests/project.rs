@@ -2,8 +2,7 @@ use editstudio_core::follow::classify_parent;
 use editstudio_core::layout::*;
 use editstudio_core::project::{update_project, PROJECT_FILE};
 use editstudio_core::{
-    detect_blocks, export_review, load_project, save_project, Note, Page, Point, ProjectError, Rect, RectF, Review,
-    Target,
+    detect_blocks, export_review, load_project, save_project, Note, Page, Point, ProjectError, Rect, RectF, Review, Target,
 };
 use image::{Rgba, RgbaImage};
 use serde_json::Value;

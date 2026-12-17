@@ -5,8 +5,8 @@ use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
-use editstudio_core::smart_model::{BASE_URL as BASE, FILES};
 pub use editstudio_core::smart_model::{model_dir, MODEL_BYTES};
+use editstudio_core::smart_model::{BASE_URL as BASE, FILES};
 
 pub(crate) fn paths(dir: &Path) -> (PathBuf, PathBuf) {
     (dir.join(FILES[0].0), dir.join(FILES[1].0))
@@ -35,9 +35,8 @@ pub fn ensure_model(dir: &Path, progress: Progress) -> Result<(), Error> {
             continue;
         }
         let part = dir.join(format!("{name}.part"));
-        let response = ureq::get(&format!("{BASE}/{name}"))
-            .call()
-            .map_err(|e| Error(format!("could not download the smart select model: {e}")))?;
+        let response =
+            ureq::get(&format!("{BASE}/{name}")).call().map_err(|e| Error(format!("could not download the smart select model: {e}")))?;
         let mut body = response.into_body().into_reader();
         let mut file = std::fs::File::create(&part).map_err(io)?;
         let mut hash = Sha256::new();

@@ -1,5 +1,6 @@
 //! editStudio engine. UI-agnostic: front-ends call into this crate.
 
+pub mod animation;
 pub mod detect;
 pub mod feedback;
 pub mod follow;
@@ -14,19 +15,18 @@ pub mod project;
 pub mod review;
 pub mod session;
 pub mod smart_model;
-pub mod animation;
 pub mod target;
 
 pub use detect::{detect_blocks, detect_table_blocks, is_oversized_detection, Candidate};
+pub use feedback::{export_review, FeedbackBundle};
 pub use geometry::{Handle, Point, Rect, RectF, Size};
 pub use layout::{LayoutChange, LayoutError, LayoutGroup, LayoutMovement, LayoutPiece, LayoutState};
-pub use page::PreviousPage;
 pub use note::{History, Note, ParentLink, ParentState, Shape, MAX_STROKE_POINTS};
 pub use page::Page;
-pub use feedback::{export_review, FeedbackBundle};
+pub use page::PreviousPage;
+pub use picker::CandidatePicker;
 pub use project::{load_project, save_project, ProjectError};
 pub use review::Review;
-pub use picker::CandidatePicker;
 pub use target::Target;
 
 /// Images larger than this many pixels are rejected by the heavier analyses.

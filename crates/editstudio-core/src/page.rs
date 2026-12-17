@@ -1,14 +1,12 @@
 //! A page under review: one screenshot with its annotations and layout edits.
 
 use crate::detect::Candidate;
-use crate::follow::{
-    movement_annotation_destination, movement_index, normalize_note_parents, remap_notes, same_movement_rect,
-};
 use crate::follow::{aligned_rect, note_source_key};
+use crate::follow::{movement_annotation_destination, movement_index, normalize_note_parents, remap_notes, same_movement_rect};
 use crate::geometry::{Rect, RectF, Size};
 use crate::layout::{
-    add_layout_region, create_layout, layout_bounds, layout_movements, transform_layout_group, validate_layout,
-    GroupOrigin, LayoutError, LayoutState,
+    add_layout_region, create_layout, layout_bounds, layout_movements, transform_layout_group, validate_layout, GroupOrigin, LayoutError,
+    LayoutState,
 };
 use crate::note::{timestamp, unique_id, Note, Shape};
 use image::RgbaImage;
@@ -72,9 +70,7 @@ impl Page {
     /// Whether the page carries any feedback: a note or an actual layout change.
     pub fn has_feedback(&self) -> bool {
         !self.notes.is_empty()
-            || self.layout.as_ref().is_some_and(|l| {
-                layout_movements(l).iter().any(|m| !same_movement_rect(m.source, m.destination))
-            })
+            || self.layout.as_ref().is_some_and(|l| layout_movements(l).iter().any(|m| !same_movement_rect(m.source, m.destination)))
     }
 
     /// Replaces the layout, moving notes along with their content.
@@ -106,21 +102,18 @@ impl Page {
             .map(|g| g.id.clone());
         let id = match existing {
             Some(id) => id,
-            None => add_layout_region(&mut after, from, label)?
-                .ok_or_else(|| LayoutError("there is nothing visible to move there".into()))?,
+            None => {
+                add_layout_region(&mut after, from, label)?.ok_or_else(|| LayoutError("there is nothing visible to move there".into()))?
+            }
         };
         transform_layout_group(&mut after, &id, to);
-        let movement = layout_movements(&after)
-            .into_iter()
-            .find(|m| m.group_id == id)
-            .ok_or_else(|| LayoutError("the block did not move".into()))?;
+        let movement =
+            layout_movements(&after).into_iter().find(|m| m.group_id == id).ok_or_else(|| LayoutError("the block did not move".into()))?;
         self.layout = Some(before);
         self.set_layout(after);
         let rect = aligned_rect(movement.destination).intersect(&Rect::new(0, 0, self.size().w, self.size().h));
-        let existing = self
-            .notes
-            .iter_mut()
-            .find(|n| n.movement_source.is_some_and(|s| note_source_key(s) == note_source_key(movement.source)));
+        let existing =
+            self.notes.iter_mut().find(|n| n.movement_source.is_some_and(|s| note_source_key(s) == note_source_key(movement.source)));
         let note_id = match existing {
             Some(note) => {
                 if !comment.trim().is_empty() {
@@ -150,12 +143,8 @@ impl Page {
             let mut movements = layout_movements(&before);
             if let Some(index) = movement_index(&found, &movements) {
                 let target = movements[index].clone();
-                let mut members: HashSet<String> = before
-                    .groups
-                    .iter()
-                    .filter(|g| g.id == target.group_id)
-                    .flat_map(|g| g.pieces.iter().cloned())
-                    .collect();
+                let mut members: HashSet<String> =
+                    before.groups.iter().filter(|g| g.id == target.group_id).flat_map(|g| g.pieces.iter().cloned()).collect();
                 if members.is_empty() {
                     members = before
                         .pieces
@@ -195,9 +184,7 @@ impl Page {
                 // Written opinions survive as ordinary notes once their component
                 // is home; empty movement placeholders vanish.
                 let home = |n: &Note, l: &LayoutState| {
-                    n.movement_source.is_some_and(|ms| {
-                        movement_annotation_destination(n, l).is_some_and(|d| same_movement_rect(ms, d))
-                    })
+                    n.movement_source.is_some_and(|ms| movement_annotation_destination(n, l).is_some_and(|d| same_movement_rect(ms, d)))
                 };
                 self.notes.retain(|n| !(home(n, &after) && n.comment.trim().is_empty()));
                 for note in &mut self.notes {

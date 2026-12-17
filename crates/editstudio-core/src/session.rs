@@ -10,8 +10,8 @@
 //! The agent waits for the status to leave `open`. See `docs/UI-PROTOCOL.md`.
 
 use crate::feedback::{export_review_with, ExportError, ReadText};
-use crate::note::{timestamp, unique_id};
 use crate::fsutil::{write_atomic, ProjectLock};
+use crate::note::{timestamp, unique_id};
 use crate::project::{load_project, save_locked, ProjectError};
 use crate::review::Review;
 use serde::{Deserialize, Serialize};
@@ -94,9 +94,9 @@ impl From<ProjectError> for SessionError {
 pub fn read_session(project: &Path) -> Result<Option<Session>, SessionError> {
     let path = project.join(SESSION_FILE);
     match std::fs::read(&path) {
-        Ok(bytes) => serde_json::from_slice(&bytes)
-            .map(Some)
-            .map_err(|e| SessionError::Io(std::io::Error::new(std::io::ErrorKind::InvalidData, e))),
+        Ok(bytes) => {
+            serde_json::from_slice(&bytes).map(Some).map_err(|e| SessionError::Io(std::io::Error::new(std::io::ErrorKind::InvalidData, e)))
+        }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e.into()),
     }
@@ -147,9 +147,8 @@ pub fn heartbeat(project: &Path, session_id: &str) -> Result<(), SessionError> {
 pub fn waited_on(project: &Path, session: &Session) -> bool {
     match read_waiter(project).filter(|w| w.session == session.id) {
         Some(w) => w.alive(),
-        None => chrono::DateTime::parse_from_rfc3339(&session.created_at).is_ok_and(|t| {
-            (chrono::Utc::now() - t.with_timezone(&chrono::Utc)).num_seconds() <= WAITER_STALE_SECS
-        }),
+        None => chrono::DateTime::parse_from_rfc3339(&session.created_at)
+            .is_ok_and(|t| (chrono::Utc::now() - t.with_timezone(&chrono::Utc)).num_seconds() <= WAITER_STALE_SECS),
     }
 }
 

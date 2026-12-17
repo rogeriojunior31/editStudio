@@ -90,12 +90,8 @@ impl PageIndex {
                 || (r.bottom() >= tile.h - 1 && tile.bottom() < h)
         };
         let local_best = local.rects.get(local.best).copied();
-        let mut rects: Vec<Rect> = local
-            .rects
-            .into_iter()
-            .filter(|r| !cut(r))
-            .map(|r| Rect::new(r.x + tile.x, r.y + tile.y, r.w, r.h))
-            .collect();
+        let mut rects: Vec<Rect> =
+            local.rects.into_iter().filter(|r| !cut(r)).map(|r| Rect::new(r.x + tile.x, r.y + tile.y, r.w, r.h)).collect();
         if rects.is_empty() {
             return Ok(overview);
         }

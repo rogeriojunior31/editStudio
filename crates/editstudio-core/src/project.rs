@@ -19,8 +19,8 @@ use crate::MAX_PIXELS;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
-use std::hash::{Hash, Hasher};
 use std::fmt;
+use std::hash::{Hash, Hasher};
 use std::path::Path;
 
 pub const FORMAT: &str = "editstudio-project";
@@ -36,10 +36,16 @@ pub enum ProjectError {
     Io(std::io::Error),
     Json(serde_json::Error),
     Image(String),
-    Layout { page_id: String, error: LayoutError },
+    Layout {
+        page_id: String,
+        error: LayoutError,
+    },
     Invalid(String),
     /// Someone else saved the project since it was loaded: reload, reapply, save.
-    Conflict { expected: u64, found: u64 },
+    Conflict {
+        expected: u64,
+        found: u64,
+    },
 }
 
 impl fmt::Display for ProjectError {
@@ -183,9 +189,7 @@ fn previous_path(id: &str) -> String {
 
 fn png(image: &image::RgbaImage) -> Result<Vec<u8>, ProjectError> {
     let mut bytes = Vec::new();
-    image
-        .write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png)
-        .map_err(|e| ProjectError::Image(e.to_string()))?;
+    image.write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png).map_err(|e| ProjectError::Image(e.to_string()))?;
     Ok(bytes)
 }
 
@@ -240,8 +244,7 @@ fn check_page(page: &Page) -> Result<(), ProjectError> {
         animation.validate(canvas).map_err(|e| ProjectError::Invalid(format!("page {}: {e}", page.id)))?;
     }
     if let Some(layout) = &page.layout {
-        crate::layout::validate_layout(layout, size)
-            .map_err(|error| ProjectError::Layout { page_id: page.id.clone(), error })?;
+        crate::layout::validate_layout(layout, size).map_err(|error| ProjectError::Layout { page_id: page.id.clone(), error })?;
     }
     Ok(())
 }
@@ -260,10 +263,7 @@ pub fn save_project(review: &Review, dir: &Path) -> Result<u64, ProjectError> {
 
 /// Loads, changes and saves the project as one step no other process can
 /// interleave with. When `change` fails nothing is saved.
-pub fn update_project<T, E: From<ProjectError>>(
-    dir: &Path,
-    change: impl FnOnce(&mut Review) -> Result<T, E>,
-) -> Result<T, E> {
+pub fn update_project<T, E: From<ProjectError>>(dir: &Path, change: impl FnOnce(&mut Review) -> Result<T, E>) -> Result<T, E> {
     let _lock = ProjectLock::acquire(dir).map_err(ProjectError::from)?;
     let mut review = load_project(dir)?;
     let out = change(&mut review)?;
@@ -286,9 +286,7 @@ pub(crate) fn save_locked(review: &Review, dir: &Path) -> Result<u64, ProjectErr
     let mut changed_previous = Vec::new();
     for page in &review.pages {
         let layout = match &page.layout {
-            Some(l) => Some(
-                export_layout(l).map_err(|error| ProjectError::Layout { page_id: page.id.clone(), error })?,
-            ),
+            Some(l) => Some(export_layout(l).map_err(|error| ProjectError::Layout { page_id: page.id.clone(), error })?),
             None => None,
         };
         let hash = image_hash(&page.image);
@@ -307,8 +305,7 @@ pub(crate) fn save_locked(review: &Review, dir: &Path) -> Result<u64, ProjectErr
             notes: page.notes.clone(),
             previous: page.previous.as_ref().map(|prev| {
                 let hash = image_hash(&prev.image);
-                if saved_previous.get(&page.id) != Some(&Some(hash.clone())) || !dir.join(previous_path(&page.id)).is_file()
-                {
+                if saved_previous.get(&page.id) != Some(&Some(hash.clone())) || !dir.join(previous_path(&page.id)).is_file() {
                     changed_previous.push((page.id.as_str(), &prev.image));
                 }
                 PreviousFile { created_at: prev.created_at.clone(), image_hash: Some(hash), notes: prev.notes.clone() }
@@ -317,14 +314,8 @@ pub(crate) fn save_locked(review: &Review, dir: &Path) -> Result<u64, ProjectErr
         });
     }
     let revision = review.revision + 1;
-    let file = ProjectFile {
-        format: FORMAT.into(),
-        version: VERSION,
-        revision,
-        title: review.title.clone(),
-        notes: review.notes.clone(),
-        pages,
-    };
+    let file =
+        ProjectFile { format: FORMAT.into(), version: VERSION, revision, title: review.title.clone(), notes: review.notes.clone(), pages };
     let text = serde_json::to_string_pretty(&file)?;
     std::fs::create_dir_all(dir.join("pages"))?;
     for page in changed {
@@ -379,8 +370,7 @@ pub fn load_project(dir: &Path) -> Result<Review, ProjectError> {
     if file.version != VERSION {
         return invalid(format!("unsupported project version {}", file.version));
     }
-    let mut review =
-        Review { title: file.title, notes: file.notes, pages: Vec::with_capacity(file.pages.len()), revision: file.revision };
+    let mut review = Review { title: file.title, notes: file.notes, pages: Vec::with_capacity(file.pages.len()), revision: file.revision };
     if file.pages.len() > MAX_PAGES {
         return invalid(format!("at most {MAX_PAGES} pages"));
     }
@@ -391,9 +381,7 @@ pub fn load_project(dir: &Path) -> Result<Review, ProjectError> {
         let image = load_image(&dir.join(image_path(&p.id)))?;
         let size = Size::new(image.width() as i32, image.height() as i32);
         let layout = match &p.layout {
-            Some(v) => {
-                Some(import_layout(v, size).map_err(|error| ProjectError::Layout { page_id: p.id.clone(), error })?)
-            }
+            Some(v) => Some(import_layout(v, size).map_err(|error| ProjectError::Layout { page_id: p.id.clone(), error })?),
             None => None,
         };
         let previous = match p.previous {

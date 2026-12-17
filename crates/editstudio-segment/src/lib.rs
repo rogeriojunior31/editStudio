@@ -67,10 +67,7 @@ impl Segmenter {
     /// Loads the model from `dir` (see [`ensure_model`]).
     pub fn load(dir: &Path) -> Result<Self, Error> {
         let (encoder, decoder) = model::paths(dir);
-        Ok(Segmenter {
-            encoder: Session::builder()?.commit_from_file(encoder)?,
-            decoder: Session::builder()?.commit_from_file(decoder)?,
-        })
+        Ok(Segmenter { encoder: Session::builder()?.commit_from_file(encoder)?, decoder: Session::builder()?.commit_from_file(decoder)? })
     }
 
     fn scale(width: u32, height: u32) -> f32 {

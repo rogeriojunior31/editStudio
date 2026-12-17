@@ -234,11 +234,7 @@ fn cut(state: &mut LayoutState, region: RectF) -> Result<Vec<String>> {
     }
     for group in &mut state.groups {
         if group.pieces.iter().any(|id| replacements.contains_key(id)) {
-            group.pieces = group
-                .pieces
-                .iter()
-                .flat_map(|id| replacements.get(id).cloned().unwrap_or_else(|| vec![id.clone()]))
-                .collect();
+            group.pieces = group.pieces.iter().flat_map(|id| replacements.get(id).cloned().unwrap_or_else(|| vec![id.clone()])).collect();
         }
     }
     state.pieces = next;
@@ -261,12 +257,7 @@ impl ChangeRegion {
 
 fn same_transform(a: &ChangeRegion, b: &ChangeRegion) -> bool {
     let (sx, sy) = (a.to.w / a.from.w, a.to.h / a.from.h);
-    let mapped = RectF::new(
-        a.to.x + (b.from.x - a.from.x) * sx,
-        a.to.y + (b.from.y - a.from.y) * sy,
-        b.from.w * sx,
-        b.from.h * sy,
-    );
+    let mapped = RectF::new(a.to.x + (b.from.x - a.from.x) * sx, a.to.y + (b.from.y - a.from.y) * sy, b.from.w * sx, b.from.h * sy);
     same_rect(mapped, b.to)
 }
 
@@ -366,10 +357,7 @@ fn append_canvas_group(state: &mut LayoutState) {
 /// Partitions an image of `size` along the given detected regions. Table regions
 /// go first, then smaller before larger; the whole-image group comes last.
 pub fn create_layout(size: Size, input: &[Candidate]) -> Result<LayoutState> {
-    require(
-        size.w > 0 && size.h > 0 && size.w as i64 * size.h as i64 <= MAX_PIXELS,
-        "Invalid image size",
-    )?;
+    require(size.w > 0 && size.h > 0 && size.w as i64 * size.h as i64 <= MAX_PIXELS, "Invalid image size")?;
     let full = canvas_rect(size);
     let mut state = LayoutState {
         canvas: size,
@@ -460,11 +448,13 @@ fn add_layout_region_unchecked(
     // Original pixel-space bounds from the members' sources, so the group's
     // original bounds stay stable if pieces later leave it.
     let member_set: HashSet<&String> = members.iter().collect();
-    let source_bounds = next
-        .pieces
-        .iter()
-        .filter(|p| member_set.contains(&p.id))
-        .fold(RectF::default(), |acc, p| if acc.is_empty() { p.source } else { acc.union(&p.source) });
+    let source_bounds = next.pieces.iter().filter(|p| member_set.contains(&p.id)).fold(RectF::default(), |acc, p| {
+        if acc.is_empty() {
+            p.source
+        } else {
+            acc.union(&p.source)
+        }
+    });
     let id = unique_id();
     next.groups.push(LayoutGroup {
         id: id.clone(),
@@ -551,16 +541,11 @@ pub fn dismiss_layout_group(state: &mut LayoutState, id: &str) -> bool {
         }
         for other in &mut state.groups {
             let Some(original) = other.original_bounds else { continue };
-            if other.origin == GroupOrigin::Canvas
-                || !original.contains_rect(&cut.source)
-                || same_rect(original, cut.source)
-            {
+            if other.origin == GroupOrigin::Canvas || !original.contains_rect(&cut.source) || same_rect(original, cut.source) {
                 continue;
             }
             let is_parent = parent.is_some_and(|p| p.group_id == other.id);
-            if !is_parent
-                && (moved.contains(&other.id) || (parent.is_some() && !other.pieces.iter().all(|p| layer.contains(p))))
-            {
+            if !is_parent && (moved.contains(&other.id) || (parent.is_some() && !other.pieces.iter().all(|p| layer.contains(p)))) {
                 continue;
             }
             let existing: HashSet<String> = other.pieces.iter().cloned().collect();
@@ -589,11 +574,13 @@ pub fn layout_bounds(state: &LayoutState, group_id: &str) -> RectF {
         return RectF::default();
     };
     let selected: HashSet<&String> = group.pieces.iter().collect();
-    state
-        .pieces
-        .iter()
-        .filter(|p| selected.contains(&p.id))
-        .fold(RectF::default(), |acc, p| if acc.is_empty() { p.destination } else { acc.union(&p.destination) })
+    state.pieces.iter().filter(|p| selected.contains(&p.id)).fold(RectF::default(), |acc, p| {
+        if acc.is_empty() {
+            p.destination
+        } else {
+            acc.union(&p.destination)
+        }
+    })
 }
 
 /// Bounds of every group, in `state.groups` order. Skipped canvas groups are null.
@@ -606,9 +593,7 @@ pub fn layout_group_bounds(state: &LayoutState, include_canvas: bool) -> Vec<Rec
             if !include_canvas && g.origin == GroupOrigin::Canvas {
                 return RectF::default();
             }
-            g.pieces
-                .iter()
-                .fold(RectF::default(), |acc, id| acc.union(&pieces.get(id).copied().unwrap_or_default()))
+            g.pieces.iter().fold(RectF::default(), |acc, id| acc.union(&pieces.get(id).copied().unwrap_or_default()))
         })
         .collect()
 }
@@ -649,8 +634,8 @@ pub fn resize_layout_rect(r: RectF, dx: f64, dy: f64, handle: usize, canvas: Siz
         let proposed_w = r.w + if left { -dx } else { dx };
         let proposed_h = r.h + if top { -dy } else { dy };
         let factor = (proposed_w * r.w + proposed_h * r.h) / (r.w * r.w + r.h * r.h);
-        let limit = (if left { fixed.0 } else { canvas.w as f64 - fixed.0 } / r.w)
-            .min(if top { fixed.1 } else { canvas.h as f64 - fixed.1 } / r.h);
+        let limit =
+            (if left { fixed.0 } else { canvas.w as f64 - fixed.0 } / r.w).min(if top { fixed.1 } else { canvas.h as f64 - fixed.1 } / r.h);
         let factor = clampf(factor, limit.min(1.0f64.min((1.0 / r.w).max(1.0 / r.h))), limit);
         let (w, h) = (r.w * factor, r.h * factor);
         return Ok(RectF::new(if left { fixed.0 - w } else { fixed.0 }, if top { fixed.1 - h } else { fixed.1 }, w, h));
@@ -683,11 +668,13 @@ fn original_group_bounds(state: &LayoutState, group: &LayoutGroup) -> RectF {
         return b;
     }
     let members: HashSet<&String> = group.pieces.iter().collect();
-    state
-        .pieces
-        .iter()
-        .filter(|p| members.contains(&p.id))
-        .fold(RectF::default(), |acc, p| if acc.is_empty() { p.source } else { acc.union(&p.source) })
+    state.pieces.iter().filter(|p| members.contains(&p.id)).fold(RectF::default(), |acc, p| {
+        if acc.is_empty() {
+            p.source
+        } else {
+            acc.union(&p.source)
+        }
+    })
 }
 
 /// The edit history. Legacy layouts without one get it reconstructed from pixels.
@@ -702,10 +689,7 @@ pub fn layout_movements(state: &LayoutState) -> Vec<LayoutMovement> {
             let group_id = state
                 .groups
                 .iter()
-                .find(|g| {
-                    same_rect(original_group_bounds(state, g), region.from)
-                        && same_rect(layout_bounds(state, &g.id), region.to)
-                })
+                .find(|g| same_rect(original_group_bounds(state, g), region.from) && same_rect(layout_bounds(state, &g.id), region.to))
                 .map(|g| g.id.clone())
                 .unwrap_or_default();
             LayoutMovement { group_id, source: region.from, destination: region.to }
@@ -738,18 +722,14 @@ pub fn transform_layout_group(state: &mut LayoutState, id: &str, destination: Re
     let mut tracked = false;
     for movement in movements.iter_mut() {
         let included = if !movement.group_id.is_empty() {
-            groups
-                .iter()
-                .find(|g| g.id == movement.group_id)
-                .is_some_and(|g| g.pieces.iter().all(|p| selected.contains(p)))
+            groups.iter().find(|g| g.id == movement.group_id).is_some_and(|g| g.pieces.iter().all(|p| selected.contains(p)))
         } else {
             !pieces.iter().any(|p| positive(p.source.intersect(&movement.source)) && !selected.contains(&p.id))
         };
         if included {
             // The group's own frame is kept: child edits may have changed its
             // current union. Independent child trajectories follow the parent.
-            movement.destination =
-                constrain_layout_rect(transformed_rectangle(movement.destination, old, destination), canvas);
+            movement.destination = constrain_layout_rect(transformed_rectangle(movement.destination, old, destination), canvas);
         }
         tracked |= movement.group_id == id;
     }
@@ -855,10 +835,7 @@ pub fn validate_layout(state: &LayoutState, original: Size) -> Result<()> {
     let mut sources = Vec::with_capacity(state.pieces.len());
     for piece in &state.pieces {
         require(
-            !piece.id.is_empty()
-                && !ids.contains(&piece.id)
-                && fits(piece.source, original)
-                && fits(piece.destination, state.canvas),
+            !piece.id.is_empty() && !ids.contains(&piece.id) && fits(piece.source, original) && fits(piece.destination, state.canvas),
             "Invalid layout piece coordinates or id",
         )?;
         ids.insert(&piece.id);
@@ -902,10 +879,7 @@ pub fn validate_layout(state: &LayoutState, original: Size) -> Result<()> {
         require(movements.len() <= MAX_LAYOUT_MOVEMENTS, "Too many layout movements")?;
         let mut tracked: HashSet<&String> = HashSet::new();
         for m in movements {
-            require(
-                fits(m.source, original) && fits(m.destination, state.canvas),
-                "Invalid layout movement coordinates",
-            )?;
+            require(fits(m.source, original) && fits(m.destination, state.canvas), "Invalid layout movement coordinates")?;
             if m.group_id.is_empty() {
                 continue;
             }
@@ -914,10 +888,7 @@ pub fn validate_layout(state: &LayoutState, original: Size) -> Result<()> {
                 "Layout movement references a missing or repeated region",
             )?;
             if let Some(g) = state.groups.iter().find(|g| g.id == m.group_id) {
-                require(
-                    same_rect(m.source, original_group_bounds(state, g)),
-                    "Invalid layout movement source",
-                )?;
+                require(same_rect(m.source, original_group_bounds(state, g)), "Invalid layout movement source")?;
             }
         }
     }
@@ -1123,9 +1094,7 @@ pub fn export_layout(state: &LayoutState) -> Result<Value> {
         result["movements"] = Value::Array(
             movements
                 .iter()
-                .map(|m| {
-                    json!({ "groupId": m.group_id, "source": rect_to_json(m.source), "destination": rect_to_json(m.destination) })
-                })
+                .map(|m| json!({ "groupId": m.group_id, "source": rect_to_json(m.source), "destination": rect_to_json(m.destination) }))
                 .collect(),
         );
     }
@@ -1150,10 +1119,7 @@ pub fn import_layout(value: &Value, original: Size) -> Result<LayoutState> {
             && json["height"].as_f64() == Some(original.h as f64),
         "Invalid layout coordinate convention",
     )?;
-    require(
-        pieces.len() <= MAX_LAYOUT_PIECES && groups.len() <= MAX_LAYOUT_GROUPS,
-        "Layout counts exceed the limits",
-    )?;
+    require(pieces.len() <= MAX_LAYOUT_PIECES && groups.len() <= MAX_LAYOUT_GROUPS, "Layout counts exceed the limits")?;
     let mut state = LayoutState { canvas: original, pieces: Vec::new(), groups: Vec::new(), movements: None };
     for value in pieces {
         let o = object(value)?;
@@ -1175,8 +1141,7 @@ pub fn import_layout(value: &Value, original: Size) -> Result<LayoutState> {
         };
         require(ids.len() <= MAX_LAYOUT_PIECES, "Invalid layout region fields")?;
         let origin = GroupOrigin::parse(origin).ok_or_else(|| LayoutError("Invalid layout region".into()))?;
-        let original_bounds =
-            if o["originalRectangle"].is_null() { None } else { Some(rect_from_json(&o["originalRectangle"])?) };
+        let original_bounds = if o["originalRectangle"].is_null() { None } else { Some(rect_from_json(&o["originalRectangle"])?) };
         let pieces = ids
             .iter()
             .map(|v| v.as_str().map(str::to_owned).ok_or_else(|| LayoutError("Invalid layout reference".into())))

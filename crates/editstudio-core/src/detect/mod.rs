@@ -44,9 +44,7 @@ pub fn is_oversized_detection(bounds: Rect, canvas_w: u32, canvas_h: u32) -> boo
 /// Picks `count` items spread evenly over `items` (keeps both ends).
 pub(crate) fn spread<T: Clone>(items: &[T], count: usize) -> Vec<T> {
     let count = count.min(items.len());
-    (0..count)
-        .map(|i| if count == 1 { items[0].clone() } else { items[i * (items.len() - 1) / (count - 1)].clone() })
-        .collect()
+    (0..count).map(|i| if count == 1 { items[0].clone() } else { items[i * (items.len() - 1) / (count - 1)].clone() }).collect()
 }
 
 /// Connected components over an integer label map (4-connectivity).
@@ -90,10 +88,7 @@ fn components(map: &[i32], w: usize, h: usize, ignore_zero: bool, mut found: imp
                 visit(i + w);
             }
         }
-        found(
-            Rect::new(left as i32, top as i32, (right - left + 1) as i32, (bottom - top + 1) as i32),
-            tail,
-        );
+        found(Rect::new(left as i32, top as i32, (right - left + 1) as i32, (bottom - top + 1) as i32), tail);
     }
 }
 
@@ -220,10 +215,8 @@ pub fn detect_blocks(original: &DynamicImage) -> Vec<Candidate> {
     if structured.is_empty() {
         return output;
     }
-    let other: Vec<Candidate> = output
-        .into_iter()
-        .filter(|c| !structured.iter().any(|t| c.bounds.iou(&t.bounds) > DUPLICATE_IOU))
-        .collect();
+    let other: Vec<Candidate> =
+        output.into_iter().filter(|c| !structured.iter().any(|t| c.bounds.iou(&t.bounds) > DUPLICATE_IOU)).collect();
     let budget = MAX_TOTAL.saturating_sub(structured.len());
     structured.extend(spread(&other, budget));
     structured

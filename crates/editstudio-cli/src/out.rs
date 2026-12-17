@@ -49,9 +49,7 @@ impl From<ProjectError> for Failure {
             ProjectError::Io(ref io) if io.kind() == std::io::ErrorKind::NotFound => {
                 Failure::new("project_not_found", 5, format!("{e} (create one with `editstudio new`)"))
             }
-            ProjectError::Io(ref io) if io.kind() == std::io::ErrorKind::TimedOut => {
-                Failure::new("project_locked", 5, e.to_string())
-            }
+            ProjectError::Io(ref io) if io.kind() == std::io::ErrorKind::TimedOut => Failure::new("project_locked", 5, e.to_string()),
             ProjectError::Io(_) => Failure::io(e.to_string()),
             ProjectError::Conflict { .. } => Failure::new("conflict", 5, e.to_string()),
             _ => Failure::new("invalid_project", 5, e.to_string()),
@@ -66,11 +64,7 @@ impl From<LayoutError> for Failure {
 }
 
 pub fn not_exportable(e: ExportError) -> Failure {
-    let issues: Vec<Value> = e
-        .0
-        .iter()
-        .map(|i| json!({ "reason": i.reason, "pageId": i.page_id, "noteId": i.note_id }))
-        .collect();
+    let issues: Vec<Value> = e.0.iter().map(|i| json!({ "reason": i.reason, "pageId": i.page_id, "noteId": i.note_id })).collect();
     Failure::new("not_exportable", 9, e.to_string()).with("issues", issues)
 }
 
@@ -78,8 +72,12 @@ impl From<SessionError> for Failure {
     fn from(e: SessionError) -> Self {
         let message = e.to_string();
         match e {
-            SessionError::Busy(s) => Failure::new("busy", 4, format!("{message}: run `editstudio wait` to keep waiting on it, or `editstudio cancel` to discard it"))
-                .with("session", s.id),
+            SessionError::Busy(s) => Failure::new(
+                "busy",
+                4,
+                format!("{message}: run `editstudio wait` to keep waiting on it, or `editstudio cancel` to discard it"),
+            )
+            .with("session", s.id),
             SessionError::NotOpen(_) => Failure::new("no_open_session", 4, message),
             SessionError::OutputExists(_) => Failure::new("output_exists", 5, message),
             SessionError::NotExportable(e) => not_exportable(e),

@@ -119,8 +119,7 @@ fn full_review_round_trip() {
     assert_eq!(json["pagesWithFeedback"], 1);
     assert_eq!(json["items"], 2);
     assert_eq!(json["reviewNotes"], 1);
-    let feedback: Value =
-        serde_json::from_str(&std::fs::read_to_string(json["feedback"].as_str().unwrap()).unwrap()).unwrap();
+    let feedback: Value = serde_json::from_str(&std::fs::read_to_string(json["feedback"].as_str().unwrap()).unwrap()).unwrap();
     assert_eq!(feedback["format"], "editstudio-feedback");
     assert_eq!(feedback["pages"][0]["items"][0]["comment"], "Make the banner taller");
     assert_eq!(feedback["unchangedPages"][0]["id"], "Settings-Page");
@@ -197,9 +196,11 @@ fn detect_reports_regions() {
     let (code, json) = run(&[&"detect", &dir.path("shot.png")]);
     assert_eq!(code, 0);
     assert_eq!(json["size"], serde_json::json!({ "w": 240, "h": 160 }));
-    let has_banner = json["regions"].as_array().unwrap().iter().any(|r| {
-        r["rect"] == serde_json::json!({ "x": 20, "y": 20, "w": 120, "h": 40 }) && r["method"] == "color-region"
-    });
+    let has_banner = json["regions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|r| r["rect"] == serde_json::json!({ "x": 20, "y": 20, "w": 120, "h": 40 }) && r["method"] == "color-region");
     assert!(has_banner, "{json}");
 }
 
@@ -252,10 +253,8 @@ fn annotate_and_move_from_the_command_line() {
     assert_eq!((code, out["note"]["id"].as_str()), (0, Some("review-1")));
 
     // Move the detected block 100px right and 50% larger; the region note follows it.
-    let (code, out) = run(&[
-        &"move", &p, &"--page", &"home", &"--region-at", &"50,40", &"--by", &"-10,60", &"--scale", &"1.5",
-        &"--comment", &"Lower",
-    ]);
+    let (code, out) =
+        run(&[&"move", &p, &"--page", &"home", &"--region-at", &"50,40", &"--by", &"-10,60", &"--scale", &"1.5", &"--comment", &"Lower"]);
     assert_eq!(code, 0, "{out}");
     assert_eq!(out["note"]["kind"], "move");
     assert_eq!(out["note"]["from"], serde_json::json!({ "x": 20, "y": 20, "w": 120, "h": 40 }));
@@ -276,8 +275,7 @@ fn annotate_and_move_from_the_command_line() {
     assert_eq!(code, 0);
     let (code, out) = run(&[&"export", &p, &"--output", &dir.path("round")]);
     assert_eq!(code, 0, "{out}");
-    let feedback: Value =
-        serde_json::from_str(&std::fs::read_to_string(dir.path("round").join("feedback.json")).unwrap()).unwrap();
+    let feedback: Value = serde_json::from_str(&std::fs::read_to_string(dir.path("round").join("feedback.json")).unwrap()).unwrap();
     assert_eq!(feedback["notes"], serde_json::json!(["Everywhere"]));
     let items = feedback["pages"][0]["items"].as_array().unwrap();
     let mv = items.iter().find(|i| i["kind"] == "move").unwrap();
@@ -410,8 +408,7 @@ fn arrows_and_strokes_follow_moved_blocks_into_the_feedback() {
 
     let (code, out) = run(&[&"export", &p, &"--output", &dir.path("round")]);
     assert_eq!(code, 0, "{out}");
-    let feedback: Value =
-        serde_json::from_str(&std::fs::read_to_string(dir.path("round").join("feedback.json")).unwrap()).unwrap();
+    let feedback: Value = serde_json::from_str(&std::fs::read_to_string(dir.path("round").join("feedback.json")).unwrap()).unwrap();
     let items = feedback["pages"][0]["items"].as_array().unwrap();
     let arrow = items.iter().find(|i| i["kind"] == "arrow").unwrap();
     assert_eq!(arrow["from"], serde_json::json!({ "x": 60, "y": 100 }));
@@ -481,8 +478,7 @@ fn sprite_sheets_and_gifs_become_animated_pages() {
     assert_eq!(run(&[&"note", &"add", &p, &"--rect", &"24,4,8,8", &"--comment", &"Wing"]).0, 0);
     let (code, out) = run(&[&"export", &p, &"--output", &dir.path("round")]);
     assert_eq!(code, 0, "{out}");
-    let feedback: Value =
-        serde_json::from_str(&std::fs::read_to_string(dir.path("round").join("feedback.json")).unwrap()).unwrap();
+    let feedback: Value = serde_json::from_str(&std::fs::read_to_string(dir.path("round").join("feedback.json")).unwrap()).unwrap();
     let page = &feedback["pages"][0];
     assert_eq!(page["items"][0]["frame"], serde_json::json!({ "clip": "idle", "number": 2 }));
     assert_eq!(page["animation"]["clips"][0]["delaysMs"], serde_json::json!([83, 83, 83]));
@@ -499,7 +495,10 @@ fn sprite_sheets_and_gifs_become_animated_pages() {
     }
     let (code, out) = run(&[&"add", &p, &gif]);
     assert_eq!(code, 0, "{out}");
-    assert_eq!((&out["page"]["size"], &out["page"]["animation"][0]["name"]), (&serde_json::json!({ "w": 20, "h": 8 }), &serde_json::json!("walk")));
+    assert_eq!(
+        (&out["page"]["size"], &out["page"]["animation"][0]["name"]),
+        (&serde_json::json!({ "w": 20, "h": 8 }), &serde_json::json!("walk"))
+    );
 }
 
 #[test]
@@ -531,17 +530,31 @@ fn a_web_page_by_url_is_taken_whole() {
     let menu = dir.path("menu.html");
     std::fs::write(&menu, "<title>closed</title><div id='b' style='height:50px' onmousedown=\"document.title='opened'\"></div>").unwrap();
     let menu_url = format!("file:///{}", menu.display().to_string().replace('\\', "/"));
-    let (code, out) = run(&[&"capture", &"--url", &menu_url, &"--viewport-only", &"--wait", &"0", &"--do", &"click:#b", &"--output", &dir.path("m.png")]);
+    let (code, out) =
+        run(&[&"capture", &"--url", &menu_url, &"--viewport-only", &"--wait", &"0", &"--do", &"click:#b", &"--output", &dir.path("m.png")]);
     assert_eq!(code, 0, "{out}");
     assert_eq!((&out["context"]["title"], &out["context"]["steps"]), (&serde_json::json!("opened"), &serde_json::json!(["click:#b"])));
     let (_, out) = run(&[&"capture", &"--url", &menu_url, &"--wait", &"0", &"--do", &"click:#none", &"--output", &dir.path("n.png")]);
     assert_eq!(out["error"]["code"], "page_failed", "{out}");
 
     // Responsive: one page per device, each with its own size and scale.
-    let (code, out) = run(&[&"new", &dir.path("resp"), &"--page", &format!("home={menu_url}"), &"--devices", &"mobile,desktop", &"--viewport-only", &"--wait", &"0"]);
+    let (code, out) = run(&[
+        &"new",
+        &dir.path("resp"),
+        &"--page",
+        &format!("home={menu_url}"),
+        &"--devices",
+        &"mobile,desktop",
+        &"--viewport-only",
+        &"--wait",
+        &"0",
+    ]);
     assert_eq!(code, 0, "{out}");
     let pages: Vec<(&str, &Value)> = out["pages"].as_array().unwrap().iter().map(|p| (p["id"].as_str().unwrap(), &p["size"])).collect();
-    assert_eq!(pages, [("home-mobile", &serde_json::json!({ "w": 780, "h": 1688 })), ("home-desktop", &serde_json::json!({ "w": 1440, "h": 900 }))]);
+    assert_eq!(
+        pages,
+        [("home-mobile", &serde_json::json!({ "w": 780, "h": 1688 })), ("home-desktop", &serde_json::json!({ "w": 1440, "h": 900 }))]
+    );
 
     let (code, out) = run(&[&"capture", &"--url", &"ftp://x", &"--output", &dir.path("x.png")]);
     assert_eq!((code, out["error"]["code"].as_str()), (2, Some("invalid_arguments")));
@@ -565,7 +578,10 @@ fn a_web_page_by_url_is_taken_whole() {
     let (code, out) = run(&[&"recapture", &project, &"--wait", &"0"]);
     assert_eq!(code, 0, "{out}");
     assert_eq!(out["recaptured"].as_array().unwrap().len(), 2);
-    assert_eq!((&out["recaptured"][1]["page"]["pixelRatio"], &out["recaptured"][1]["replaced"]), (&serde_json::json!(2.0), &serde_json::json!(true)));
+    assert_eq!(
+        (&out["recaptured"][1]["page"]["pixelRatio"], &out["recaptured"][1]["replaced"]),
+        (&serde_json::json!(2.0), &serde_json::json!(true))
+    );
     assert_eq!(out["recaptured"][0]["capture"]["theme"], "light");
     assert!(project.join("pages").join("tall.previous.png").exists());
     let (code, out) = run(&[&"recapture", &project, &"--page", &"nope"]);

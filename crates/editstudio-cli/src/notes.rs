@@ -144,11 +144,7 @@ pub fn note_json(page: &Page, index: usize) -> Value {
         o.insert("label".into(), note.target.label.clone().into());
     }
     if let Some(link) = note.parent {
-        let parent = page
-            .notes
-            .iter()
-            .position(|n| n.movement_source.is_some_and(|s| s == link.source))
-            .map(|i| i + 1);
+        let parent = page.notes.iter().position(|n| n.movement_source.is_some_and(|s| s == link.source)).map(|i| i + 1);
         let state = if link.state == ParentState::Child { "child" } else { "unconfirmed" };
         o.insert("parent".into(), json!({ "state": state, "n": parent }));
     }
@@ -168,11 +164,7 @@ pub fn selectable_regions(page: &Page) -> Vec<Value> {
                 json!({ "rect": rect_json(r), "label": g.label })
             })
             .collect(),
-        None => page
-            .candidates
-            .iter()
-            .map(|c| json!({ "rect": rect_json(c.bounds), "label": c.target.label }))
-            .collect(),
+        None => page.candidates.iter().map(|c| json!({ "rect": rect_json(c.bounds), "label": c.target.label })).collect(),
     }
 }
 
@@ -325,12 +317,8 @@ pub fn list(project: &Path, page: Option<&str>) -> Outcome {
             json!({ "id": page.id, "title": page.title, "notes": notes })
         })
         .collect();
-    let review_notes: Vec<Value> = review
-        .notes
-        .iter()
-        .enumerate()
-        .map(|(i, text)| json!({ "id": format!("review-{}", i + 1), "comment": text }))
-        .collect();
+    let review_notes: Vec<Value> =
+        review.notes.iter().enumerate().map(|(i, text)| json!({ "id": format!("review-{}", i + 1), "comment": text })).collect();
     Ok(json!({ "reviewNotes": review_notes, "pages": pages }))
 }
 

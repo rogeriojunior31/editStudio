@@ -69,7 +69,11 @@ fn install_skill(dir: &Path) -> Result<&'static str, Failure> {
             .map_err(|e| Failure::io(format!("{}: {e}", dir.display())))?,
     }
     std::fs::write(dir.join(MARK), fingerprint(SKILL)).map_err(|e| Failure::io(format!("{}: {e}", dir.display())))?;
-    Ok(match state { "current" => "current", "outdated" => "updated", _ => "installed" })
+    Ok(match state {
+        "current" => "current",
+        "outdated" => "updated",
+        _ => "installed",
+    })
 }
 
 /// Removes the skill, unless another editStudio install still uses it (Cargo,
@@ -163,13 +167,17 @@ mod user_path {
         let (mut kind, mut len) = (REG_VALUE_TYPE::default(), 0u32);
         let found = unsafe { RegQueryValueExW(key, w!("Path"), None, Some(&mut kind), None, Some(&mut len)) };
         if found == ERROR_FILE_NOT_FOUND {
-            unsafe { let _ = RegCloseKey(key); }
+            unsafe {
+                let _ = RegCloseKey(key);
+            }
             return Ok((REG_EXPAND_SZ, String::new()));
         }
         found.ok()?;
         let mut buf = vec![0u16; (len as usize).div_ceil(2)];
         let read = unsafe { RegQueryValueExW(key, w!("Path"), None, Some(&mut kind), Some(buf.as_mut_ptr().cast()), Some(&mut len)) };
-        unsafe { let _ = RegCloseKey(key); }
+        unsafe {
+            let _ = RegCloseKey(key);
+        }
         read.ok()?;
         let text = String::from_utf16_lossy(&buf);
         Ok((kind, text.trim_end_matches('\0').to_owned()))
@@ -181,12 +189,22 @@ mod user_path {
         let bytes = unsafe { std::slice::from_raw_parts(wide.as_ptr().cast::<u8>(), wide.len() * 2) };
         let kind = if kind == REG_SZ || kind == REG_EXPAND_SZ { kind } else { REG_EXPAND_SZ };
         let set = unsafe { RegSetValueExW(key, w!("Path"), None, kind, Some(bytes)) };
-        unsafe { let _ = RegCloseKey(key); }
+        unsafe {
+            let _ = RegCloseKey(key);
+        }
         set.ok()?;
         // Tell Explorer, so new terminals see the change without signing out.
         let area = HSTRING::from("Environment");
         unsafe {
-            SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, WPARAM(0), LPARAM(PCWSTR(area.as_ptr()).0 as isize), SMTO_ABORTIFHUNG, 3000, None);
+            SendMessageTimeoutW(
+                HWND_BROADCAST,
+                WM_SETTINGCHANGE,
+                WPARAM(0),
+                LPARAM(PCWSTR(area.as_ptr()).0 as isize),
+                SMTO_ABORTIFHUNG,
+                3000,
+                None,
+            );
         }
         Ok(())
     }

@@ -20,10 +20,7 @@ fn bounds(picker: &CandidatePicker) -> Rect {
 fn drag_and_move_rects() {
     assert_eq!(Rect::from_drag(p(220, 80), p(-5, 15), Size::new(200, 100)), r(0, 15, 200, 65));
     assert_eq!(r(20, 20, 60, 40).moved(p(300, -50), Size::new(100, 100), None), r(40, 0, 60, 40));
-    assert_eq!(
-        r(20, 20, 60, 40).moved(p(-100, -100), Size::new(100, 100), Some(Handle::BottomRight)),
-        r(20, 20, 1, 1)
-    );
+    assert_eq!(r(20, 20, 60, 40).moved(p(-100, -100), Size::new(100, 100), Some(Handle::BottomRight)), r(20, 20, 1, 1));
 }
 
 #[test]

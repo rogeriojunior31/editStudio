@@ -130,10 +130,8 @@ pub fn from_grid(image: &RgbaImage, cell: (u32, u32), fps: u32, names: &[String]
     let background = *image.get_pixel(0, 0);
     let mut clips = Vec::new();
     for row in 0..h / ch {
-        let frames: Vec<Rect> = (0..w / cw)
-            .map(|col| Rect::new(col * cw, row * ch, cw, ch))
-            .filter(|r| !blank(image, *r, background))
-            .collect();
+        let frames: Vec<Rect> =
+            (0..w / cw).map(|col| Rect::new(col * cw, row * ch, cw, ch)).filter(|r| !blank(image, *r, background)).collect();
         if frames.is_empty() {
             continue;
         }

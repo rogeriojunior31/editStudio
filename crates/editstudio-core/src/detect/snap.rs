@@ -52,9 +52,7 @@ pub fn snap_to_content(image: &RgbaImage, rect: Rect) -> Option<Rect> {
     }
 
     let (w, h) = (r.w as usize, r.h as usize);
-    let content: Vec<bool> = (0..w * h)
-        .map(|i| !background[cell(px(r.x + (i % w) as i32, r.y + (i / w) as i32))])
-        .collect();
+    let content: Vec<bool> = (0..w * h).map(|i| !background[cell(px(r.x + (i % w) as i32, r.y + (i / w) as i32))]).collect();
     // Ignore specks: a content pixel needs two content neighbours.
     let at = |x: usize, y: usize| content[y * w + x];
     let (mut left, mut top, mut right, mut bottom, mut count) = (usize::MAX, usize::MAX, 0, 0, 0);
@@ -72,7 +70,12 @@ pub fn snap_to_content(image: &RgbaImage, rect: Rect) -> Option<Rect> {
     if count < MIN_CONTENT {
         return None;
     }
-    let found = Rect::new(r.x + left as i32 - PADDING, r.y + top as i32 - PADDING, (right - left) as i32 + 1 + 2 * PADDING, (bottom - top) as i32 + 1 + 2 * PADDING);
+    let found = Rect::new(
+        r.x + left as i32 - PADDING,
+        r.y + top as i32 - PADDING,
+        (right - left) as i32 + 1 + 2 * PADDING,
+        (bottom - top) as i32 + 1 + 2 * PADDING,
+    );
     Some(found.intersect(&r))
 }
 

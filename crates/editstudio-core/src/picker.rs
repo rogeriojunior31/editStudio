@@ -42,11 +42,7 @@ impl CandidatePicker {
         levels.sort_by_key(|c| c.bounds.area());
         self.levels = levels;
 
-        let initial = if prefer_window {
-            self.levels.iter().position(|c| c.target.source == "window").unwrap_or(0)
-        } else {
-            0
-        };
+        let initial = if prefer_window { self.levels.iter().position(|c| c.target.source == "window").unwrap_or(0) } else { 0 };
         self.index = match self.chosen {
             Some(chosen) if !self.levels.is_empty() => chosen.min(self.levels.len() - 1),
             _ => initial,
@@ -70,11 +66,7 @@ impl CandidatePicker {
         if direction == 0 || self.levels.is_empty() {
             return;
         }
-        self.index = if direction > 0 {
-            (self.index + 1).min(self.levels.len() - 1)
-        } else {
-            self.index.saturating_sub(1)
-        };
+        self.index = if direction > 0 { (self.index + 1).min(self.levels.len() - 1) } else { self.index.saturating_sub(1) };
         self.chosen = Some(self.index);
     }
 

@@ -61,8 +61,7 @@ fn annotations_follow_visible_content_across_moves_and_manual_cuts() {
     let before = layout(&table_regions());
     let after = moved(&before, "1", rf(90.0, 70.0, 30.0, 20.0));
     let cell = group_id(&after, "1");
-    let mut notes =
-        remap_notes(&[Note::point(Point::new(20, 20), "p"), Note::rect(Rect::new(10, 10, 30, 20), "r")], &before, &after);
+    let mut notes = remap_notes(&[Note::point(Point::new(20, 20), "p"), Note::rect(Rect::new(10, 10, 30, 20), "r")], &before, &after);
     assert_eq!(point_of(&notes[0]), Point::new(100, 80));
     assert_eq!(rect_of(&notes[1]), Rect::new(90, 70, 30, 20));
     notes.push(Note::point(Point::new(100, 80), "added after moving"));
@@ -135,11 +134,8 @@ fn annotations_use_rendered_layer_order_after_a_component_returns_home() {
     transform_layout_group(&mut state, &two, rf(40.0, 10.0, 30.0, 20.0));
     let mut after = state.clone();
     transform_layout_group(&mut after, &one, rf(90.0, 70.0, 30.0, 20.0));
-    let notes = remap_notes(
-        &[Note::point(Point::new(50, 20), "top red"), Note::rect(Rect::new(40, 10, 30, 20), "top block")],
-        &state,
-        &after,
-    );
+    let notes =
+        remap_notes(&[Note::point(Point::new(50, 20), "top red"), Note::rect(Rect::new(40, 10, 30, 20), "top block")], &state, &after);
     assert_eq!(point_of(&notes[0]), Point::new(100, 80));
     assert_eq!(rect_of(&notes[1]), Rect::new(90, 70, 30, 20));
 }

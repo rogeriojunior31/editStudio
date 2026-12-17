@@ -157,11 +157,7 @@ pub fn detect_table_blocks(original: &DynamicImage) -> Vec<Candidate> {
     let mut lines = UnionFind::new(nh + vertical.len());
     for (hi, a) in horizontal.iter().enumerate() {
         for (vi, b) in vertical.iter().enumerate() {
-            if b.position >= a.start - 4
-                && b.position <= a.end + 4
-                && a.position >= b.start - 4
-                && a.position <= b.end + 4
-            {
+            if b.position >= a.start - 4 && b.position <= a.end + 4 && a.position >= b.start - 4 && a.position <= b.end + 4 {
                 lines.join(hi, nh + vi);
             }
         }
@@ -243,10 +239,7 @@ pub fn detect_table_blocks(original: &DynamicImage) -> Vec<Candidate> {
         }
         let valid: Vec<Rect> = bounds
             .values()
-            .filter(|(b, n)| {
-                *n == b.area()
-                    && closed(b.x as usize, b.y as usize, b.right() as usize, b.bottom() as usize)
-            })
+            .filter(|(b, n)| *n == b.area() && closed(b.x as usize, b.y as usize, b.right() as usize, b.bottom() as usize))
             .map(|(b, _)| rect(b.x as usize, b.y as usize, b.right() as usize, b.bottom() as usize))
             .collect();
         if valid.is_empty() {

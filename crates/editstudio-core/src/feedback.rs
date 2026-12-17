@@ -9,8 +9,8 @@
 //! ```
 
 use crate::follow::{
-    feedback_destination, feedback_rectangle, feedback_scale, movement_index, movement_markers,
-    normalize_note_parents, same_movement_rect, unconfirmed_parents,
+    feedback_destination, feedback_rectangle, feedback_scale, movement_index, movement_markers, normalize_note_parents, same_movement_rect,
+    unconfirmed_parents,
 };
 use crate::geometry::{Rect, RectF, Size};
 use crate::layout::{layout_movements, render_layout, LayoutMovement, LayoutState};
@@ -252,17 +252,14 @@ fn page_items(page: &Page) -> Vec<Value> {
         }
         common(&mut item, note);
         // A confirmed child sits inside its move's item, with original coordinates.
-        let parent = note.parent.filter(|p| p.state == ParentState::Child).and_then(|p| {
-            open_moves.iter().find(|(source, ..)| same_movement_rect(*source, p.source)).copied()
-        });
+        let parent = note
+            .parent
+            .filter(|p| p.state == ParentState::Child)
+            .and_then(|p| open_moves.iter().find(|(source, ..)| same_movement_rect(*source, p.source)).copied());
         match (parent, &note.shape) {
             (Some((_, index, from, to)), Shape::Rect { rect }) => {
                 item.insert("original".into(), rect_json(through_move(*rect, from, to)));
-                let children = items[index]
-                    .as_object_mut()
-                    .expect("move items are objects")
-                    .entry("items")
-                    .or_insert_with(|| json!([]));
+                let children = items[index].as_object_mut().expect("move items are objects").entry("items").or_insert_with(|| json!([]));
                 children.as_array_mut().expect("items is an array").push(Value::Object(item));
             }
             _ => items.push(Value::Object(item)),
@@ -352,9 +349,7 @@ fn tag_frames(items: &mut [Value], animation: &crate::animation::Animation) {
 
 fn png(image: &image::RgbaImage) -> Vec<u8> {
     let mut bytes = Vec::new();
-    image
-        .write_to(&mut Cursor::new(&mut bytes), image::ImageFormat::Png)
-        .expect("encoding a valid image to PNG in memory cannot fail");
+    image.write_to(&mut Cursor::new(&mut bytes), image::ImageFormat::Png).expect("encoding a valid image to PNG in memory cannot fail");
     bytes
 }
 
@@ -387,9 +382,7 @@ pub fn export_review_with(review: &Review, read: Option<ReadText>) -> Result<Fee
         files.insert(original.clone(), png(&page.image));
         let mut images = Map::new();
         images.insert("original".into(), json!(original));
-        let moved = page.layout.as_ref().is_some_and(|l| {
-            layout_movements(l).iter().any(|m| !same_movement_rect(m.source, m.destination))
-        });
+        let moved = page.layout.as_ref().is_some_and(|l| layout_movements(l).iter().any(|m| !same_movement_rect(m.source, m.destination)));
         // Item coordinates refer to the result when there is one.
         let mut seen = None;
         if let (true, Some(layout)) = (moved, &page.layout) {

@@ -102,9 +102,10 @@ pub fn capture(subject: Subject, crop: Option<Rect>, output: &Path, overwrite: b
         Subject::Monitor(index) => {
             let monitors = Monitor::all().map_err(unavailable)?;
             let monitor = match index {
-                Some(i) => monitors.get(i.wrapping_sub(1)).cloned().ok_or_else(|| {
-                    Failure::not_found(format!("no monitor {i}: there are {}", monitors.len()))
-                })?,
+                Some(i) => monitors
+                    .get(i.wrapping_sub(1))
+                    .cloned()
+                    .ok_or_else(|| Failure::not_found(format!("no monitor {i}: there are {}", monitors.len())))?,
                 None => monitors
                     .iter()
                     .find(|m| m.is_primary().unwrap_or(false))

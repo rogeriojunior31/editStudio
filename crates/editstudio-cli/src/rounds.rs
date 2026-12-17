@@ -2,14 +2,12 @@
 //! export, submit, cancel, open, doctor.
 
 use crate::out::{absolute, must_not_exist, not_exportable, Failure, Outcome};
+use editstudio_core::animation::Animation;
 use editstudio_core::feedback::export_review_with;
 use editstudio_core::project::{load_project, save_project, PROJECT_FILE};
-use editstudio_core::session::{heartbeat, read_waiter, waited_on};
 use editstudio_core::review::{valid_page_id, MAX_PAGES};
-use editstudio_core::session::{
-    cancel_session, expire_session, read_session, start_session, submit_session, Session, SessionStatus,
-};
-use editstudio_core::animation::Animation;
+use editstudio_core::session::{cancel_session, expire_session, read_session, start_session, submit_session, Session, SessionStatus};
+use editstudio_core::session::{heartbeat, read_waiter, waited_on};
 use editstudio_core::{detect_blocks, Page, PreviousPage, Review, MAX_PIXELS};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -46,22 +44,31 @@ pub fn load_page_image(path: &Path, sheet: &Sheet) -> Result<(image::RgbaImage, 
             return Err(Failure::invalid(format!("{} is larger than 48 MiB", path.display())));
         }
         let bytes = std::fs::read(path).map_err(|e| Failure::not_found(format!("{}: {e}", path.display())))?;
-        let name = sheet.clips.first().cloned().unwrap_or_else(|| {
-            path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "animation".into())
-        });
-        let (image, animation) = editstudio_core::animation::from_gif(&bytes, &name)
-            .map_err(|e| Failure::invalid(format!("{}: {e}", path.display())))?;
+        let name = sheet
+            .clips
+            .first()
+            .cloned()
+            .unwrap_or_else(|| path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "animation".into()));
+        let (image, animation) =
+            editstudio_core::animation::from_gif(&bytes, &name).map_err(|e| Failure::invalid(format!("{}: {e}", path.display())))?;
         return Ok((image, Some(animation)));
     }
     let image = load_image(path)?;
     let animation = match sheet.cell {
         Some(cell) => {
             if cell.0 > image.width() || cell.1 > image.height() {
-                return Err(Failure::invalid(format!("--grid {}x{} is larger than the {}x{} image", cell.0, cell.1, image.width(), image.height())));
+                return Err(Failure::invalid(format!(
+                    "--grid {}x{} is larger than the {}x{} image",
+                    cell.0,
+                    cell.1,
+                    image.width(),
+                    image.height()
+                )));
             }
-            Some(editstudio_core::animation::from_grid(&image, cell, sheet.fps, &sheet.clips).ok_or_else(|| {
-                Failure::invalid(format!("--grid: every {}x{} cell of {} is empty", cell.0, cell.1, path.display()))
-            })?)
+            Some(
+                editstudio_core::animation::from_grid(&image, cell, sheet.fps, &sheet.clips)
+                    .ok_or_else(|| Failure::invalid(format!("--grid: every {}x{} cell of {} is empty", cell.0, cell.1, path.display())))?,
+            )
         }
         None => None,
     };
@@ -85,10 +92,7 @@ pub fn id_from_url(url: &str, taken: &[String]) -> String {
     }
     let route = rest.split_once('/').map_or("", |(_, route)| route).trim_matches('/');
     // Server pages' extensions say nothing about the page: /docs/intro.html is docs-intro.
-    let route = [".html", ".htm", ".php", ".aspx", ".jsp"]
-        .iter()
-        .find_map(|ext| route.strip_suffix(ext))
-        .unwrap_or(route);
+    let route = [".html", ".htm", ".php", ".aspx", ".jsp"].iter().find_map(|ext| route.strip_suffix(ext)).unwrap_or(route);
     let name = if route.is_empty() { "home".to_owned() } else { route.replace('/', "-") };
     id_from_name(&name, taken)
 }
@@ -142,11 +146,7 @@ pub fn page_summary(page: &Page) -> Value {
     });
     if let Some(animation) = &page.animation {
         // The agent sees what it set up: each clip's name and frame count.
-        v["animation"] = json!(animation
-            .clips
-            .iter()
-            .map(|c| json!({ "name": c.name, "frames": c.frames.len() }))
-            .collect::<Vec<_>>());
+        v["animation"] = json!(animation.clips.iter().map(|c| json!({ "name": c.name, "frames": c.frames.len() })).collect::<Vec<_>>());
     }
     v
 }
@@ -221,11 +221,8 @@ fn from_shot(page: &crate::web::Page, shot: crate::web::Shot) -> Loaded {
 /// Loads each `(target, how)` like `load`, in order; the web pages all in one
 /// browser start, a tab each, which is most of the time a page takes.
 pub fn load_many(targets: &[(String, crate::web::Page)], sheet: &Sheet) -> Vec<Result<Loaded, Failure>> {
-    let pages: Vec<crate::web::Page> = targets
-        .iter()
-        .filter(|(target, _)| crate::web::is_url(target))
-        .map(|(target, how)| how.at(target.trim()))
-        .collect();
+    let pages: Vec<crate::web::Page> =
+        targets.iter().filter(|(target, _)| crate::web::is_url(target)).map(|(target, how)| how.at(target.trim())).collect();
     let mut shots = crate::web::take_all(&pages).into_iter().zip(pages);
     targets
         .iter()
@@ -318,8 +315,7 @@ pub fn new(
         review.pages.push(page);
     }
     save_project(&review, project)?;
-    let mut out =
-        json!({ "project": absolute(project)?, "pages": review.pages.iter().map(page_summary).collect::<Vec<_>>() });
+    let mut out = json!({ "project": absolute(project)?, "pages": review.pages.iter().map(page_summary).collect::<Vec<_>>() });
     if !captures.is_empty() {
         out["captures"] = json!(captures);
     }
@@ -352,9 +348,7 @@ fn previous_of(old: &Page, last_review: Option<&str>) -> Option<Box<PreviousPage
 /// Image pixels per logical pixel: 1 by default, 2 for a typical HiDPI capture.
 pub fn checked_ratio(ratio: Option<f64>) -> Result<Option<f64>, Failure> {
     match ratio {
-        Some(r) if !(r.is_finite() && (0.25..=8.0).contains(&r)) => {
-            Err(Failure::invalid("--pixel-ratio must be between 0.25 and 8"))
-        }
+        Some(r) if !(r.is_finite() && (0.25..=8.0).contains(&r)) => Err(Failure::invalid("--pixel-ratio must be between 0.25 and 8")),
         r => Ok(r),
     }
 }
@@ -381,9 +375,7 @@ pub fn add(review: &mut Review, target: &str, loaded: Loaded, args: AddArgs) -> 
     let pixel_ratio = pixel_ratio.or(loaded.pixel_ratio);
     let existing = review.pages.iter().position(|p| p.id == id);
     let index = match (existing, args.replace) {
-        (Some(_), false) => {
-            return Err(Failure::invalid(format!("page {id:?} exists: pass --replace to swap its screenshot")))
-        }
+        (Some(_), false) => return Err(Failure::invalid(format!("page {id:?} exists: pass --replace to swap its screenshot"))),
         (None, true) => return Err(Failure::not_found(format!("no page {id:?} to replace")).with("pages", taken)),
         (Some(i), true) => {
             let old = &review.pages[i];
@@ -493,10 +485,8 @@ fn submitted(session: &Session) -> Outcome {
         items.as_array().map_or(0, |a| a.iter().map(|i| 1 + count(&i["items"])).sum())
     }
     let pages = json["pages"].as_array().cloned().unwrap_or_default();
-    let per_page: Vec<Value> = pages
-        .iter()
-        .map(|p| json!({ "id": p["id"], "items": count(&p["items"]), "moved": p["images"].get("result").is_some() }))
-        .collect();
+    let per_page: Vec<Value> =
+        pages.iter().map(|p| json!({ "id": p["id"], "items": count(&p["items"]), "moved": p["images"].get("result").is_some() })).collect();
     Ok(json!({
         "status": "submitted",
         "session": session.id,
@@ -525,9 +515,7 @@ fn wait_for(project: &Path, session_id: &str, timeout: u64) -> Outcome {
         }
         match session.status {
             SessionStatus::Submitted => return submitted(&session),
-            SessionStatus::Cancelled => {
-                return Err(Failure::new("cancelled", 6, "the person cancelled the review: there is no feedback"))
-            }
+            SessionStatus::Cancelled => return Err(Failure::new("cancelled", 6, "the person cancelled the review: there is no feedback")),
             SessionStatus::Expired => return Err(Failure::new("timeout", 7, "the session expired: there is no feedback")),
             SessionStatus::Open => {}
         }
@@ -643,7 +631,8 @@ pub fn doctor(ui: Option<PathBuf>) -> Outcome {
     let smart = editstudio_core::smart_model::model_present();
     let mut problems = Vec::new();
     if ui.is_none() {
-        problems.push("the editStudio app is not installed beside this command (see the README's Install section): `review` needs --no-launch");
+        problems
+            .push("the editStudio app is not installed beside this command (see the README's Install section): `review` needs --no-launch");
     } else if !ui_ok {
         problems.push("the configured review UI was not found");
     }

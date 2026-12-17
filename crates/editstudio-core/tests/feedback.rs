@@ -1,7 +1,7 @@
 use editstudio_core::feedback::*;
-use editstudio_core::Review;
 use editstudio_core::follow::classify_parent;
 use editstudio_core::layout::*;
+use editstudio_core::Review;
 use editstudio_core::{Candidate, Note, Page, Point, Rect, RectF, Size, Target};
 use image::{Rgba, RgbaImage};
 use serde_json::{json, Value};
@@ -23,9 +23,7 @@ fn page(id: &str) -> Page {
 fn table() -> Vec<Candidate> {
     [(10, 10, 30, 20, "Cell 1"), (40, 10, 30, 20, "Cell 2"), (10, 10, 60, 40, "Table")]
         .iter()
-        .map(|&(x, y, w, h, l)| {
-            Candidate::new(Rect::new(x, y, w, h), Target::vision(format!("test-{}", l.len()), l))
-        })
+        .map(|&(x, y, w, h, l)| Candidate::new(Rect::new(x, y, w, h), Target::vision(format!("test-{}", l.len()), l)))
         .collect()
 }
 
@@ -46,7 +44,12 @@ fn notes_export_as_numbered_items_in_page_pixels() {
         Note::rect(Rect::new(10, 20, 30, 40), "Make this bold"),
     ];
     home.context = Some(json!({ "url": "http://localhost:3000/" }));
-    let review = Review { title: "Landing".into(), notes: vec!["Use the brand blue everywhere".into()], pages: vec![home, page("settings")], ..Default::default() };
+    let review = Review {
+        title: "Landing".into(),
+        notes: vec!["Use the brand blue everywhere".into()],
+        pages: vec![home, page("settings")],
+        ..Default::default()
+    };
     let bundle = export(&review);
     let j = &bundle.json;
     assert_eq!(j["format"], "editstudio-feedback");
@@ -128,7 +131,8 @@ fn detected_targets_are_described_but_manual_ones_are_not() {
     let mut n = Note::rect(Rect::new(10, 10, 30, 20), "Cell");
     n.target = Target::vision("table-cell", "Table cell");
     p.notes = vec![n, Note::point(Point::new(1, 1), "x")];
-    let items = export(&Review { title: "t".into(), notes: vec![], pages: vec![p], ..Default::default() }).json["pages"][0]["items"].clone();
+    let items =
+        export(&Review { title: "t".into(), notes: vec![], pages: vec![p], ..Default::default() }).json["pages"][0]["items"].clone();
     assert_eq!(items[0]["target"], json!({ "label": "Table cell", "method": "table-cell", "source": "vision" }));
     assert!(items[1].get("target").is_none());
 }
@@ -146,7 +150,8 @@ fn export_is_blocked_with_precise_issues() {
     p.notes = vec![blank.clone(), unsure.clone()];
     let mut bad = page("bad/id");
     bad.notes = vec![Note::global("ok")];
-    let err = export_review(&Review { title: "t".into(), notes: vec!["  ".into()], pages: vec![p, bad], ..Default::default() }).unwrap_err();
+    let err =
+        export_review(&Review { title: "t".into(), notes: vec!["  ".into()], pages: vec![p, bad], ..Default::default() }).unwrap_err();
     let reasons: Vec<(&str, Option<&str>)> = err.0.iter().map(|i| (i.reason, i.note_id.as_deref())).collect();
     assert!(reasons.contains(&("empty_review_note", None)));
     assert!(reasons.contains(&("empty_comment", Some(blank.id.as_str()))));
@@ -199,7 +204,9 @@ fn move_region_reuses_detected_blocks_and_updates_its_note() {
     let again = p.move_region(rf(80.0, 60.0, 60.0, 40.0), rf(90.0, 70.0, 60.0, 40.0), "Moved", "Lower").unwrap();
     assert_eq!(again, id);
     assert_eq!(layout_movements(p.layout.as_ref().unwrap()).len(), 1);
-    let items = export(&Review { title: "t".into(), notes: vec![], pages: vec![p.clone()], ..Default::default() }).json["pages"][0]["items"].clone();
+    let items = export(&Review { title: "t".into(), notes: vec![], pages: vec![p.clone()], ..Default::default() }).json["pages"][0]
+        ["items"]
+        .clone();
     let mv = items.as_array().unwrap().iter().find(|i| i["kind"] == "move").unwrap().clone();
     assert_eq!(mv["label"], "Table");
     assert_eq!(mv["comment"], "Lower");
@@ -218,16 +225,16 @@ fn move_region_reuses_detected_blocks_and_updates_its_note() {
 fn bundles_carry_an_annotated_page_and_close_ups() {
     let mut p = page("home");
     p.candidates = table();
-    p.notes = vec![
-        Note::point(Point::new(20, 20), "Icon"),
-        Note::global("Whole page"),
-    ];
+    p.notes = vec![Note::point(Point::new(20, 20), "Icon"), Note::global("Whole page")];
     p.move_region(rf(10.0, 10.0, 60.0, 40.0), rf(80.0, 60.0, 60.0, 40.0), "Moved", "").unwrap();
     let bundle = export(&Review { title: "t".into(), notes: vec![], pages: vec![p], ..Default::default() });
     let page = &bundle.json["pages"][0];
     assert_eq!(page["images"]["annotated"], "pages/home/annotated.png");
     let annotated = image::load_from_memory(&bundle.files["pages/home/annotated.png"]).unwrap();
-    assert_eq!((annotated.width(), annotated.height()), (page["size"]["w"].as_u64().unwrap() as u32, page["size"]["h"].as_u64().unwrap() as u32));
+    assert_eq!(
+        (annotated.width(), annotated.height()),
+        (page["size"]["w"].as_u64().unwrap() as u32, page["size"]["h"].as_u64().unwrap() as u32)
+    );
     for item in page["items"].as_array().unwrap() {
         match item["kind"].as_str().unwrap() {
             "page" => assert!(item.get("crop").is_none()),

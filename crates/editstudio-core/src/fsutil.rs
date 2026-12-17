@@ -28,9 +28,7 @@ impl ProjectLock {
         loop {
             match file.try_lock() {
                 Ok(()) => return Ok(ProjectLock { _file: file }),
-                Err(std::fs::TryLockError::WouldBlock) if Instant::now() < deadline => {
-                    std::thread::sleep(Duration::from_millis(20))
-                }
+                Err(std::fs::TryLockError::WouldBlock) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
                 Err(std::fs::TryLockError::WouldBlock) => {
                     return Err(io::Error::new(io::ErrorKind::TimedOut, "another process kept the project locked"))
                 }

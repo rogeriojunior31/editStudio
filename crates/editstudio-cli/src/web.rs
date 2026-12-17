@@ -152,10 +152,8 @@ impl Step {
 
 /// Runs `expression` in a Firefox tab; its result as BiDi gives it.
 fn bidi_evaluate(socket: &mut Socket, context: &Value, expression: &str) -> Result<Value, Failure> {
-    let result = socket.bidi(
-        "script.evaluate",
-        json!({ "expression": expression, "target": { "context": context }, "awaitPromise": true }),
-    )?;
+    let result =
+        socket.bidi("script.evaluate", json!({ "expression": expression, "target": { "context": context }, "awaitPromise": true }))?;
     if result["type"] == "exception" {
         let text = result["exceptionDetails"]["text"].as_str().unwrap_or("script error");
         return Err(failed(format!("browser script: {text}")));
@@ -267,10 +265,8 @@ pub fn again(base: &Page, context: Option<&Value>, scale: f64) -> Option<Page> {
     page.scale = scale.clamp(1.0, 4.0);
     page.mobile = context["mobile"].as_bool().unwrap_or(false);
     page.device = context["device"].as_str().map(str::to_owned);
-    page.steps = context["steps"]
-        .as_array()
-        .map(|steps| steps.iter().filter_map(|s| Step::parse(s.as_str()?).ok()).collect())
-        .unwrap_or_default();
+    page.steps =
+        context["steps"].as_array().map(|steps| steps.iter().filter_map(|s| Step::parse(s.as_str()?).ok()).collect()).unwrap_or_default();
     Some(page)
 }
 
@@ -329,11 +325,7 @@ pub fn kind_of(path: &Path) -> Kind {
 /// else any installed Chromium browser or Firefox.
 fn find_browser(given: Option<PathBuf>) -> Result<PathBuf, Failure> {
     if let Some(path) = given.or_else(|| std::env::var_os("EDITSTUDIO_BROWSER").map(PathBuf::from)) {
-        return if path.is_file() {
-            Ok(path)
-        } else {
-            Err(Failure::not_found(format!("browser {} does not exist", path.display())))
-        };
+        return if path.is_file() { Ok(path) } else { Err(Failure::not_found(format!("browser {} does not exist", path.display()))) };
     }
     let mut candidates: Vec<PathBuf> = Vec::new();
     if cfg!(windows) {
@@ -466,9 +458,7 @@ pub fn signed_in_dir(browser: &Path) -> Option<PathBuf> {
         key = key.replace('/', "\\");
     }
     // FNV-1a: the same folder for the same program on every run and build.
-    let hash = key
-        .bytes()
-        .fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3));
+    let hash = key.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3));
     Some(base.join("editStudio").join("browser").join(format!("{stem}-{:08x}", hash as u32)))
 }
 
@@ -476,11 +466,31 @@ pub fn signed_in_dir(browser: &Path) -> Option<PathBuf> {
 /// rebuilt on their own) and the locks of a browser that may still have it open.
 fn copy_profile(from: &Path, to: &Path) {
     const SKIP: &[&str] = &[
-        "cache", "cache2", "code cache", "gpucache", "grshadercache", "shadercache", "dawncache",
-        "graphitedawncache", "dawngraphitecache", "dawnwebgpucache", "startupcache", "crashpad",
-        "crash reports", "minidumps", "thumbnails", "safe browsing", "optimizationguidepredictionmodels",
-        "component_crx_cache", "parent.lock", "lock", ".parentlock", "singletonlock", "singletoncookie",
-        "singletonsocket", "lockfile",
+        "cache",
+        "cache2",
+        "code cache",
+        "gpucache",
+        "grshadercache",
+        "shadercache",
+        "dawncache",
+        "graphitedawncache",
+        "dawngraphitecache",
+        "dawnwebgpucache",
+        "startupcache",
+        "crashpad",
+        "crash reports",
+        "minidumps",
+        "thumbnails",
+        "safe browsing",
+        "optimizationguidepredictionmodels",
+        "component_crx_cache",
+        "parent.lock",
+        "lock",
+        ".parentlock",
+        "singletonlock",
+        "singletoncookie",
+        "singletonsocket",
+        "lockfile",
     ];
     let Ok(entries) = std::fs::read_dir(from) else { return };
     for entry in entries.flatten() {
@@ -609,8 +619,7 @@ const SCROLL_THROUGH: &str = "(async () => {
 /// Scrollbars take no room and do not show, like on a phone or a Mac.
 const HIDE_SCROLLBARS: &str = "document.documentElement.style.scrollbarWidth = 'none'";
 
-const PAGE_HEIGHT: &str =
-    "Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0)";
+const PAGE_HEIGHT: &str = "Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0)";
 
 /// How much of the page to take, in CSS pixels, and whether that cuts it
 /// short: the whole page, up to the largest image a page may be.
@@ -626,11 +635,7 @@ fn extent(page: &Page, content: f64) -> (f64, bool) {
 
 /// The top `height` CSS pixels of the page, taken by `grab(y, h)` in slices a
 /// GPU texture can hold and stacked into one image.
-fn in_slices(
-    page: &Page,
-    height: f64,
-    mut grab: impl FnMut(f64, f64) -> Result<RgbaImage, Failure>,
-) -> Result<RgbaImage, Failure> {
+fn in_slices(page: &Page, height: f64, mut grab: impl FnMut(f64, f64) -> Result<RgbaImage, Failure>) -> Result<RgbaImage, Failure> {
     let slice = (MAX_HEIGHT / page.scale).floor();
     if height <= slice {
         return grab(0.0, height);
@@ -873,11 +878,7 @@ impl Driver {
         }
         if page.theme != Theme::System {
             let scheme = if page.theme == Theme::Dark { "dark" } else { "light" };
-            socket.cdp(
-                s,
-                "Emulation.setEmulatedMedia",
-                json!({ "features": [{ "name": "prefers-color-scheme", "value": scheme }] }),
-            )?;
+            socket.cdp(s, "Emulation.setEmulatedMedia", json!({ "features": [{ "name": "prefers-color-scheme", "value": scheme }] }))?;
         }
 
         let navigation = socket.cdp(s, "Page.navigate", json!({ "url": page.url })).map_err(|e| unreachable(page, e))?;
@@ -907,11 +908,8 @@ impl Driver {
         std::thread::sleep(page.wait);
 
         let evaluate = |socket: &mut Socket, expression: &str| -> Result<Value, Failure> {
-            let result = socket.cdp(
-                s,
-                "Runtime.evaluate",
-                json!({ "expression": expression, "awaitPromise": true, "returnByValue": true }),
-            )?;
+            let result =
+                socket.cdp(s, "Runtime.evaluate", json!({ "expression": expression, "awaitPromise": true, "returnByValue": true }))?;
             if let Some(error) = result.get("exceptionDetails") {
                 let text = error["exception"]["description"].as_str().or(error["text"].as_str()).unwrap_or("script error");
                 return Err(failed(format!("browser script: {}", text.lines().next().unwrap_or(text))));
@@ -928,26 +926,24 @@ impl Driver {
                     Ok(())
                 }
                 Step::Eval(js) => evaluate(socket, js).map(drop),
-                Step::Click(selector) | Step::Hover(selector) => {
-                    evaluate(socket, &Step::locate(selector)).and_then(|found| {
-                        let at = &found["result"]["value"];
-                        let (x, y) = (at[0].as_f64().unwrap_or(0.0), at[1].as_f64().unwrap_or(0.0));
-                        let mouse = |socket: &mut Socket, kind: &str| {
-                            socket.cdp(
-                                s,
-                                "Input.dispatchMouseEvent",
-                                json!({ "type": kind, "x": x, "y": y, "button": "left", "clickCount": 1 }),
-                            )
-                        };
-                        mouse(socket, "mouseMoved")?;
-                        if matches!(step, Step::Click(_)) {
-                            mouse(socket, "mousePressed")?;
-                            mouse(socket, "mouseReleased")?;
-                        }
-                        std::thread::sleep(SETTLE);
-                        Ok(())
-                    })
-                }
+                Step::Click(selector) | Step::Hover(selector) => evaluate(socket, &Step::locate(selector)).and_then(|found| {
+                    let at = &found["result"]["value"];
+                    let (x, y) = (at[0].as_f64().unwrap_or(0.0), at[1].as_f64().unwrap_or(0.0));
+                    let mouse = |socket: &mut Socket, kind: &str| {
+                        socket.cdp(
+                            s,
+                            "Input.dispatchMouseEvent",
+                            json!({ "type": kind, "x": x, "y": y, "button": "left", "clickCount": 1 }),
+                        )
+                    };
+                    mouse(socket, "mouseMoved")?;
+                    if matches!(step, Step::Click(_)) {
+                        mouse(socket, "mousePressed")?;
+                        mouse(socket, "mouseReleased")?;
+                    }
+                    std::thread::sleep(SETTLE);
+                    Ok(())
+                }),
             };
             done.map_err(|e| step_failed(step, e))?;
         }
@@ -959,11 +955,7 @@ impl Driver {
         };
         let (total, truncated) = extent(page, content);
         // The first screen is where the page is scrolled to (a step may have scrolled it).
-        let top = if page.full {
-            0.0
-        } else {
-            evaluate(socket, "scrollY")?["result"]["value"].as_f64().unwrap_or(0.0)
-        };
+        let top = if page.full { 0.0 } else { evaluate(socket, "scrollY")?["result"]["value"].as_f64().unwrap_or(0.0) };
         let image = in_slices(page, total, |y, h| {
             let shot = socket.cdp(
                 s,
@@ -1046,33 +1038,27 @@ impl Driver {
                     Ok(())
                 }
                 Step::Eval(js) => evaluate(socket, js).map(drop),
-                Step::Click(selector) | Step::Hover(selector) => {
-                    evaluate(socket, &Step::locate(selector)).and_then(|found| {
-                        let n = |i: usize| found["value"][i]["value"].as_f64().unwrap_or(0.0).round() as i64;
-                        let mut actions = vec![json!({ "type": "pointerMove", "x": n(0), "y": n(1) })];
-                        if matches!(step, Step::Click(_)) {
-                            actions.push(json!({ "type": "pointerDown", "button": 0 }));
-                            actions.push(json!({ "type": "pointerUp", "button": 0 }));
-                        }
-                        socket.bidi(
-                            "input.performActions",
-                            json!({
-                                "context": context,
-                                "actions": [{ "type": "pointer", "id": "mouse", "parameters": { "pointerType": "mouse" }, "actions": actions }],
-                            }),
-                        )?;
-                        std::thread::sleep(SETTLE);
-                        Ok(())
-                    })
-                }
+                Step::Click(selector) | Step::Hover(selector) => evaluate(socket, &Step::locate(selector)).and_then(|found| {
+                    let n = |i: usize| found["value"][i]["value"].as_f64().unwrap_or(0.0).round() as i64;
+                    let mut actions = vec![json!({ "type": "pointerMove", "x": n(0), "y": n(1) })];
+                    if matches!(step, Step::Click(_)) {
+                        actions.push(json!({ "type": "pointerDown", "button": 0 }));
+                        actions.push(json!({ "type": "pointerUp", "button": 0 }));
+                    }
+                    socket.bidi(
+                        "input.performActions",
+                        json!({
+                            "context": context,
+                            "actions": [{ "type": "pointer", "id": "mouse", "parameters": { "pointerType": "mouse" }, "actions": actions }],
+                        }),
+                    )?;
+                    std::thread::sleep(SETTLE);
+                    Ok(())
+                }),
             };
             done.map_err(|e| step_failed(step, e))?;
         }
-        let content = if page.full {
-            evaluate(socket, PAGE_HEIGHT)?["value"].as_f64().unwrap_or(height as f64)
-        } else {
-            height as f64
-        };
+        let content = if page.full { evaluate(socket, PAGE_HEIGHT)?["value"].as_f64().unwrap_or(height as f64) } else { height as f64 };
         let about = evaluate(socket, "[document.title, location.href]")?;
         let text = |i: usize| about["value"][i]["value"].as_str().map(str::to_owned);
         let (title, url) = (text(0).unwrap_or_default(), text(1).unwrap_or_else(|| page.url.clone()));
@@ -1112,13 +1098,8 @@ pub fn login(url: &str, browser: Option<PathBuf>, timeout: Duration) -> Result<V
             command.arg(format!("--user-data-dir={}", dir.display())).args(["--no-first-run", "--no-default-browser-check"]);
         }
     }
-    let mut child = command
-        .arg(url)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| not_started(&path, e))?;
+    let mut child =
+        command.arg(url).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(|e| not_started(&path, e))?;
     let start = Instant::now();
     loop {
         if matches!(child.try_wait(), Ok(Some(_))) {

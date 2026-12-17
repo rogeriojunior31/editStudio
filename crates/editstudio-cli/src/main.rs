@@ -9,8 +9,8 @@ use editstudio_cli::{capture, notes, out, rounds};
 use clap::{ArgGroup, Args, Parser, Subcommand};
 use editstudio_core::project::update_project;
 use editstudio_core::{Point, Rect, Review};
-use std::path::Path;
 use out::{Failure, Outcome};
+use std::path::Path;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -520,13 +520,7 @@ fn change(project: &Path, f: impl FnOnce(&mut Review) -> Outcome) -> Outcome {
 
 /// `add`: one page, or for a URL on several devices one page each
 /// (`<id>-<device>`), all loaded before the project is locked.
-fn add_pages(
-    project: &Path,
-    target: &str,
-    sheet: &rounds::Sheet,
-    web: &editstudio_cli::web::Settings,
-    args: rounds::AddArgs,
-) -> Outcome {
+fn add_pages(project: &Path, target: &str, sheet: &rounds::Sheet, web: &editstudio_cli::web::Settings, args: rounds::AddArgs) -> Outcome {
     let variants = if editstudio_cli::web::is_url(target) { web.pages_for(target) } else { vec![web.page.clone()] };
     if let [page] = variants.as_slice() {
         let loaded = rounds::load(target, sheet, page)?;
@@ -652,9 +646,7 @@ fn run(command: Command) -> (String, Outcome) {
             };
             ("move", change(&project, |r| notes::move_block(r, page.page.as_deref(), source, destination, &comment)))
         }
-        C::Review { project, output, timeout, ui, no_launch } => {
-            ("review", rounds::review(&project, &output, timeout, ui.ui, no_launch))
-        }
+        C::Review { project, output, timeout, ui, no_launch } => ("review", rounds::review(&project, &output, timeout, ui.ui, no_launch)),
         C::Wait { project, timeout } => ("wait", rounds::wait(&project, timeout)),
         C::Open { project, ui } => ("open", rounds::open(&project, ui.ui)),
         C::Export { project, output } => ("export", rounds::export(&project, &output)),
@@ -711,12 +703,8 @@ fn run_note(command: NoteCommand) -> (String, Outcome) {
             ("note add", change(&project, |r| notes::add(r, page.page.as_deref(), spot, &comment, ownership)))
         }
         N::List { project, page } => ("note list", notes::list(&project, page.page.as_deref())),
-        N::Edit { project, id, page, comment } => {
-            ("note edit", change(&project, |r| notes::edit(r, page.page.as_deref(), &id, &comment)))
-        }
-        N::Remove { project, id, page } => {
-            ("note remove", change(&project, |r| notes::remove(r, page.page.as_deref(), &id)))
-        }
+        N::Edit { project, id, page, comment } => ("note edit", change(&project, |r| notes::edit(r, page.page.as_deref(), &id, &comment))),
+        N::Remove { project, id, page } => ("note remove", change(&project, |r| notes::remove(r, page.page.as_deref(), &id))),
     };
     (name.to_owned(), result)
 }

@@ -66,7 +66,8 @@ impl Reader {
         let writer = DataWriter::new().ok()?;
         writer.WriteBytes(&bgra).ok()?;
         let buffer = writer.DetachBuffer().ok()?;
-        let bitmap = SoftwareBitmap::CreateCopyFromBuffer(&buffer, BitmapPixelFormat::Bgra8, image.width() as i32, image.height() as i32).ok()?;
+        let bitmap =
+            SoftwareBitmap::CreateCopyFromBuffer(&buffer, BitmapPixelFormat::Bgra8, image.width() as i32, image.height() as i32).ok()?;
         let result = self.engine.RecognizeAsync(&bitmap).ok()?.join().ok()?;
         let lines = result.Lines().ok()?;
         Some(lines.into_iter().filter_map(|l| l.Text().ok()).map(|t| t.to_string()).collect())
