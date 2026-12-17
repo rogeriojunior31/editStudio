@@ -21,8 +21,9 @@ included (`--pretty` indents it). Only `--help` and `--version` print text.
 | 2 | `not_found` | No such page, note, window or monitor |
 | 2 | `parent_unconfirmed` | A box half over a moved block: pass `--child` or `--standalone` |
 | 3 | `ui_unavailable`, `capture_unavailable` | No review UI configured or it would not start / screen capture failed |
-| 4 | `busy`, `no_open_session` | Another session is open / there is no open session |
+| 4 | `busy`, `no_open_session` | Another session is open and still waited on / there is no open session |
 | 5 | `project_not_found`, `invalid_project`, `output_exists`, `io_error` | Project or file problems. Outputs are never overwritten |
+| 5 | `project_locked`, `conflict` | Another process held the project for 30 s / changed it underneath (retry the command) |
 | 6 | `cancelled` | The person cancelled: there is no feedback |
 | 7 | `timeout` | Nobody finished in time: the session expired, there is no feedback |
 | 9 | `not_exportable` | The review is not ready; `error.issues` lists `{reason, pageId, noteId}` |
@@ -31,23 +32,26 @@ included (`--pretty` indents it). Only `--help` and `--version` print text.
 
 | Command | What it does |
 | --- | --- |
-| `capture [--window Q \| --monitor N] [--crop X,Y,W,H] --output F.png` | Screenshot a window (id, or part of its title or app name) or a monitor (default: primary). |
+| `capture [--window Q \| --monitor N] [--crop X,Y,W,H] --output F.png` | Screenshot a window (id, or part of its title or app name) or a monitor (default: primary). The response's `pixelRatio` is the screen scale: pass it to `new`/`add`. |
 | `windows` | Monitors and windows `capture` can take. |
-| `new <project> --page [ID=]PATH[#TITLE] ... [--title T]` | Create a project, pages in order. Ids default to the file name. |
-| `add <project> <image> [--id ID] [--title T] [--after ID] [--context JSON]` | Add a page. |
+| `new <project> --page [ID=]PATH[#TITLE] ... [--title T] [--pixel-ratio R]` | Create a project, pages in order. Ids default to the file name. |
+| `add <project> <image> [--id ID] [--title T] [--after ID] [--context JSON] [--pixel-ratio R]` | Add a page. |
 | `add <project> <image> --id ID --replace` | Swap a page's screenshot for the next round: its notes and moves are cleared, id/title/position kept. |
 | `remove <project> <id>`, `status <project>` | Remove a page / pages, note counts and session. |
 | `detect <image>` | Regions offered for selection. |
 | `note add <project> [--page ID] (--at X,Y \| --rect X,Y,W,H \| --region-at X,Y [--level N] \| --whole-page \| --review) --comment T` | Annotate, as the UI does. `--region-at` picks the detected region under the point (`--level 2` the next enclosing one). |
 | `note list \| edit <id> --comment T \| remove <id>` | Notes with their on-screen numbers `n`. Ids may be shortened to 4+ characters; `review-N` is a review note. Removing a move puts the block back. |
 | `move <project> [--page ID] (--from X,Y,W,H \| --region-at X,Y) (--to X,Y,W,H \| --by DX,DY [--scale S]) [--comment T]` | Move and/or resize a block. `--from` may be where it is now or where it was in the screenshot. |
-| `review <project> --output <new> [--timeout S] [--ui EXE \| --no-launch]` | Start a session, open the UI and **wait** for Finish or Cancel. |
+| `review <project> --output <new> [--timeout S] [--ui EXE \| --no-launch]` | Start a session, open the UI and **wait** for Finish or Cancel. Replaces an open session whose waiter is gone. |
 | `wait <project> [--timeout S]` | Keep waiting on the open session, or return its result if already submitted. |
 | `open <project> [--ui EXE]` | Open the UI without a session (the person keeps working). |
 | `export <project> --output <new>` | Export the saved project as feedback now. |
 | `submit`, `cancel <project>` | For UIs: finish or cancel the open session. |
 | `doctor` | Version, review UI, installed skill, screen capture, with `problems`. |
 
+Commands that change a project run under its lock, so the agent and the UI never
+overwrite each other. `--pixel-ratio` (screenshot pixels per CSS/logical pixel,
+2 on most HiDPI screens) travels to the feedback so coordinates can be mapped back.
 `--page` may be omitted when the project has one page. `--output` must not
 exist: every round gets a new folder, so an old round is never mistaken for the
 new one. `--timeout` defaults to 1800 seconds (1–86400). The UI is `--ui <exe>`

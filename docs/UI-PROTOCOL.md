@@ -8,7 +8,8 @@ talk to each other directly.
 
 The agent runs `editstudio review <project> --output <folder> --ui <your-exe>`.
 The CLI writes `<project>/session.json` with `"status": "open"`, then starts
-`<your-exe> <absolute-project-folder>`.
+`<your-exe> <absolute-project-folder>`. `editstudio open <project>` starts the UI
+the same way with no session (the person just keeps working).
 
 ```json
 {
@@ -20,15 +21,39 @@ The CLI writes `<project>/session.json` with `"status": "open"`, then starts
 }
 ```
 
+## Is an agent waiting?
+
+While it waits, the CLI rewrites `<project>/waiter.json` every 2 seconds:
+
+```json
+{ "session": "8f0c…", "pid": 4242, "heartbeatAt": "2026-12-16T12:00:04.000Z" }
+```
+
+`session::waited_on(project, &session)` is true while that heartbeat is under 15
+seconds old. When it is false the agent's process is gone (killed, crashed, its
+own tool timed out). Tell the person their work is saved and the AI will pick
+it up when it runs `editstudio wait` or a new `review`; a new `review` replaces
+an abandoned session. Re-read `session.json` before Finish: the session may
+have changed.
+
 ## While the person reviews
 
 - Load the project with `editstudio_core::load_project` and edit `Review` / `Page`
-  values through the engine (`Page::set_layout`, `Page::remove_note`,
-  `follow::classify_parent`, `CandidatePicker`, layout functions).
-- Save whenever you like with `save_project`. Saving never submits.
+  values through the engine (`Page::set_layout`, `Page::move_region`,
+  `Page::remove_note`, `follow::classify_parent`, `CandidatePicker`, layout
+  functions).
+- Save whenever you like with `save_project`; it returns the new revision: store
+  it in `review.revision`. Saving never submits.
+- The agent may change the project meanwhile (a page replaced, a note added).
+  Saving from an older revision fails with `ProjectError::Conflict` instead of
+  erasing that change: reload, reapply the person's edit, save again. For
+  one-shot changes `project::update_project` does load, change and save under the
+  project lock.
 - If a box note half-overlaps a moved block (`classify_parent` returns
   `ParentState::Unknown`), ask the person whether it belongs to the block: the
   review cannot be submitted until they answer.
+- `page.pixel_ratio` is screenshot pixels per logical pixel. Show the image at
+  `size / pixel_ratio` logical pixels so it looks as it did on screen.
 - Show a clear **Finish and return to AI** action when `session.json` is `open`.
 
 ## Finish or cancel
@@ -36,8 +61,8 @@ The CLI writes `<project>/session.json` with `"status": "open"`, then starts
 - **Finish:** call `session::submit_review(project, &review)`. It refuses an
   incomplete review with `SessionError::NotExportable` (each issue names the page
   and note to fix: show them to the person). On success it saves the project,
-  writes the feedback bundle into `output` (images first, `feedback.json` last)
-  and then sets the status to `submitted`.
+  writes the feedback bundle into `output` (images first, `feedback.json` last),
+  sets the status to `submitted`, and returns the session and new revision.
 - **Cancel:** call `session::cancel_session(project)`.
 - Non-Rust UIs can run `editstudio submit <project>` (after saving the project) or
   `editstudio cancel <project>` instead.
@@ -46,11 +71,15 @@ The CLI writes `<project>/session.json` with `"status": "open"`, then starts
 
 | Status | Meaning for the UI |
 | --- | --- |
-| `open` | An agent is waiting. Offer Finish / Cancel. |
+| `open` | An agent is waiting (check `waited_on`). Offer Finish / Cancel. |
 | `submitted` | Done; the agent has the feedback. |
 | `cancelled` | Done; no feedback. |
-| `expired` | The agent stopped waiting (timeout). Submitting is refused; keep the person's work saved and tell them. |
+| `expired` | The agent stopped waiting (timeout, or replaced by a new round). Submitting is refused; keep the person's work saved and tell them. |
 
-Only the UI writes `submitted`/`cancelled`, and only the waiting CLI writes
-`expired`. `session.json` is replaced atomically (write + rename), so polling it is
-safe.
+## Files and concurrency
+
+Every write of `project.json`, page images, `session.json`, `waiter.json` and
+`feedback.json` is atomic (write a temporary file, then rename), retried while
+another program briefly holds the file open on Windows. Saves and session
+changes run under an OS lock on `.editstudio.lock`, released automatically if
+the process dies. Readers never see half a file, so polling is safe.

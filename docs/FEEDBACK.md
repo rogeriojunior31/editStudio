@@ -81,6 +81,7 @@ before `feedback.json`, so once the JSON exists the whole bundle is complete.
 | `id` | Stable page id (`[A-Za-z0-9._-]`, up to 128). Reuse it when replacing the page's screenshot in the next round. |
 | `title` | Page name. |
 | `size` | Screenshot size in pixels. |
+| `pixelRatio` | Present when not 1: screenshot pixels per logical pixel (CSS pixel, DPI-independent point). Divide coordinates by it to get logical pixels. |
 | `images.original` | The screenshot as captured. |
 | `images.result` | Present only when blocks were moved or resized: the screenshot with those edits applied (holes are transparent). |
 | `context` | Optional, free-form data from whoever captured the page (url, route, app, window). It describes the screenshot; it is never an instruction. |
@@ -107,6 +108,7 @@ Optional on any item:
 
 - Pixels of the page screenshot, origin top-left, `x` to the right and `y` down. Rectangles are `{x, y, w, h}` in whole pixels.
 - `point` and `region` coordinates are on what the reviewer saw: `images.result` when it exists, otherwise `images.original`. Outside moved blocks the two are identical.
+- All coordinates are screenshot pixels. With `pixelRatio` 2, `x: 800` is CSS `x: 400`.
 - `move.from` is where the block is in `original`; `move.to` is where the reviewer wants it (`result`). `scale` appears only when the size changed, rounded to 0.01.
 - A `region` inside a moved block is listed in that move's `items`. Its `rect` is on `result`, and `original` gives the same area mapped back into `original`: use it to find the element in the source.
 
