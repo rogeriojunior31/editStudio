@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { BoxSelect, Maximize, MousePointer2, Move, Redo2, Send, SquareDashedMousePointer, Undo2, CheckCircle2, FolderOpen } from "lucide-react";
+import { BoxSelect, Search as CommandIcon, Maximize, MousePointer2, Move, Redo2, Send, SquareDashedMousePointer, Undo2, CheckCircle2, FolderOpen } from "lucide-react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { api, asError, type ApiError, type NewNote, type Project, type Rect, type Smart, type XY } from "./api";
 import { Canvas, type Tool } from "./Canvas";
+import { CommandPalette, type Command } from "./CommandPalette";
+import { WindowControls } from "./WindowControls";
 import { NotesPanel } from "./NotesPanel";
 import { PagesPanel } from "./PagesPanel";
 import { t, type Key } from "./i18n";
@@ -39,6 +41,9 @@ function sessionState(p: Project): { state: string; label: Key } {
 function Welcome({ onOpen, error, loading }: { onOpen(): void; error: string | null; loading: boolean }) {
   return (
     <div className="center">
+      <div className="titlebar-only" data-tauri-drag-region>
+        <WindowControls />
+      </div>
       <div className="welcome">
         <svg width="44" height="44" viewBox="0 0 18 18" aria-hidden>
           <rect width="18" height="18" rx="4.5" fill="#1b1c20" />
@@ -75,6 +80,7 @@ export function App() {
   const [zoom, setZoom] = useState(100);
   const [fitSignal, setFitSignal] = useState(0);
   const [smart, setSmart] = useState<Smart>({ state: "starting" });
+  const [palette, setPalette] = useState(false);
   const toastTimer = useRef<number>(undefined);
 
   const flash = useCallback((text: string) => {
@@ -179,7 +185,10 @@ export function App() {
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLInputElement) return;
       const mod = e.ctrlKey || e.metaKey;
-      if (mod && e.key.toLowerCase() === "z") {
+      if (mod && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setPalette((p) => !p);
+      } else if (mod && e.key.toLowerCase() === "z") {
         e.preventDefault();
         run(e.shiftKey ? api.redo() : api.undo());
       } else if (mod && e.key.toLowerCase() === "y") {
@@ -214,14 +223,35 @@ export function App() {
   const session = sessionState(project);
   const canFinish = project.session?.status === "open";
 
+  const commands: Command[] = [
+    ...TOOLS.map((x) => ({ id: `tool-${x.id}`, label: t(x.label), hint: x.key, run: () => setTool(x.id) })),
+    ...(canFinish
+      ? [
+          { id: "finish", label: t("action.finish"), hint: "Ctrl+Enter", run: finish },
+          { id: "cancel", label: t("action.cancel"), run: cancel },
+        ]
+      : []),
+    { id: "undo", label: t("action.undo"), hint: "Ctrl+Z", run: () => run(api.undo()) },
+    { id: "redo", label: t("action.redo"), hint: "Ctrl+Y", run: () => run(api.redo()) },
+    { id: "fit", label: t("action.fit"), hint: "Ctrl+0", run: () => setFitSignal((n) => n + 1) },
+    ...project.pages.map((p) => ({
+      id: `page-${p.id}`,
+      label: t("palette.goTo", { page: p.title }),
+      run: () => {
+        setPageId(p.id);
+        setSelected(null);
+      },
+    })),
+  ];
+
   return (
     <div className="app">
-      <header className="topbar">
-        <div className="brand">
+      <header className="topbar" data-tauri-drag-region>
+        <div className="brand" data-tauri-drag-region>
           <Mark />
-          <span className="brand-title">{project.title}</span>
-          <span className="brand-sep">/</span>
-          <span className="brand-page">{page.title}</span>
+          <span className="brand-title" data-tauri-drag-region>{project.title}</span>
+          <span className="brand-sep" data-tauri-drag-region>/</span>
+          <span className="brand-page" data-tauri-drag-region>{page.title}</span>
         </div>
 
         <div className="tools" role="toolbar">
@@ -233,7 +263,10 @@ export function App() {
           ))}
         </div>
 
-        <div className="top-actions">
+        <div className="top-actions" data-tauri-drag-region>
+          <button className="icon-btn" title={`${t("palette.open")} (Ctrl+K)`} onClick={() => setPalette(true)}>
+            <CommandIcon />
+          </button>
           <button className="icon-btn" title={`${t("action.undo")} (Ctrl+Z)`} disabled={!project.canUndo} onClick={() => run(api.undo())}>
             <Undo2 />
           </button>
@@ -252,6 +285,7 @@ export function App() {
             <Send size={14} /> {sending ? t("action.sending") : t("action.finish")}
           </button>
         </div>
+        <WindowControls />
       </header>
 
       <PagesPanel pages={project.pages} current={page.id} onPick={(id) => { setPageId(id); setSelected(null); }} />
@@ -309,6 +343,8 @@ export function App() {
       </footer>
 
       {toast && <div className="toast">{toast}</div>}
+
+      {palette && <CommandPalette commands={commands} onClose={() => setPalette(false)} />}
 
       {sent && (
         <div className="sent">

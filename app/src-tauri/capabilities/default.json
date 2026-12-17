@@ -2,6 +2,17 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Review window",
-  "windows": ["main"],
-  "permissions": ["core:default", "core:window:allow-close", "dialog:allow-open", "dialog:allow-message", "dialog:allow-ask"]
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "core:default",
+    "core:window:allow-close",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-start-dragging",
+    "dialog:allow-open",
+    "dialog:allow-message",
+    "dialog:allow-ask"
+  ]
 }

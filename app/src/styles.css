@@ -191,6 +191,7 @@ kbd {
 
 .top-actions {
   flex: 1;
+  min-width: 0;
   display: flex;
   align-items: center;
   justify-content: flex-end;
@@ -748,4 +749,126 @@ kbd {
   .note {
     transition: background-color 80ms ease-out, color 80ms ease-out;
   }
+}
+
+/* ---------- title bar (frameless window) ---------- */
+
+.topbar {
+  padding-right: 0;
+}
+
+.window-controls {
+  display: flex;
+  align-self: stretch;
+  margin-left: 6px;
+}
+.window-controls button {
+  width: 46px;
+  display: grid;
+  place-items: center;
+  color: var(--text-2);
+}
+.window-controls button:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.window-controls button.close:hover {
+  background: #c42b1c;
+  color: #fff;
+}
+.window-controls svg {
+  width: 10px;
+  height: 10px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1;
+}
+
+.titlebar-only {
+  position: fixed;
+  inset: 0 0 auto 0;
+  height: 44px;
+  display: flex;
+  justify-content: flex-end;
+}
+.titlebar-only .window-controls {
+  height: 100%;
+}
+
+/* ---------- pin comment ---------- */
+
+.pin-card {
+  position: absolute;
+  max-width: 260px;
+  padding: 6px 9px;
+  border-radius: 8px;
+  background: var(--raised);
+  border: 1px solid var(--line-strong);
+  box-shadow: var(--shadow);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.4;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  z-index: 4;
+}
+
+/* ---------- command palette ---------- */
+
+.palette-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(5, 6, 7, 0.45);
+  z-index: 30;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding-top: 14vh;
+}
+.palette {
+  width: 560px;
+  max-width: calc(100vw - 32px);
+  background: var(--raised);
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+.palette-input {
+  width: 100%;
+  height: 46px;
+  padding: 0 16px;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  outline: none;
+  font-size: 14px;
+}
+.palette-input::placeholder {
+  color: var(--text-3);
+}
+.palette-list {
+  max-height: 340px;
+  overflow: auto;
+  padding: 6px;
+}
+.palette-item {
+  width: 100%;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 10px;
+  border-radius: 6px;
+  text-align: left;
+  color: var(--text-2);
+}
+.palette-item[aria-selected="true"] {
+  background: var(--hover);
+  color: var(--text);
+}
+.palette-empty {
+  padding: 12px 10px;
+  color: var(--text-3);
 }

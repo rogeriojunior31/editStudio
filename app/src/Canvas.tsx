@@ -127,6 +127,7 @@ export function Canvas(props: Props) {
   const [busy, setBusy] = useState(false);
   const [selRect, setSelRect] = useState<Rect | null>(null);
   const [space, setSpace] = useState(false);
+  const [hoverPin, setHoverPin] = useState<string | null>(null);
   // Smart select's answer for the last point asked, and whether a question is in flight.
   const [smart, setSmart] = useState<{ at: XY; rects: Rect[] } | null>(null);
   const asking = useRef<XY | null>(null);
@@ -450,11 +451,27 @@ export function Canvas(props: Props) {
                 e.stopPropagation();
                 props.onSelect(n.id);
               }}
+              onPointerEnter={() => setHoverPin(n.id)}
+              onPointerLeave={() => setHoverPin((h) => (h === n.id ? null : h))}
             >
               {n.n}
             </button>
           );
         })}
+
+        {!pending &&
+          (() => {
+            // The comment beside its pin, for the pin under the pointer or the selected note.
+            const n = page.notes.find((x) => x.id === (hoverPin ?? selected));
+            const at = n && pinAt(n);
+            if (!n || !at || !n.comment) return null;
+            const left = Math.min(at.x + 22, size.w - 268);
+            return (
+              <div className="pin-card" style={{ left, top: at.y - 22 }}>
+                {n.comment}
+              </div>
+            );
+          })()}
 
         {pending && popoverAt && (
           <div className="popover" style={popoverAt} onPointerDown={(e) => e.stopPropagation()}>
