@@ -117,21 +117,47 @@ pub fn validate_review(review: &Review) -> Vec<ExportIssue> {
     }
     // A choice needs an answer: an option picked, or a note on one saying why none fits.
     for choice in choices(review) {
-        if choice.chosen.is_none() && !choice.options.iter().any(|p| p.has_feedback()) {
-            add(Some(choice.options[0].id.as_str()), None, "no_option_chosen");
+        let pages = || choice.options.iter().flat_map(|o| &o.pages);
+        if choice.chosen.is_none() && !pages().any(|p| p.has_feedback()) {
+            add(pages().next().map(|p| p.id.as_str()), None, "no_option_chosen");
         }
     }
     issues
 }
 
-/// A decision the person makes between pages: the options still in the review.
+/// A decision the person makes between options: the ones still in the review.
 pub struct Choice<'a> {
     pub name: &'a str,
-    pub options: Vec<&'a Page>,
-    pub chosen: Option<&'a Page>,
+    pub options: Vec<ChoiceOption<'a>>,
+    /// Index into `options` of the one picked.
+    pub chosen: Option<usize>,
 }
 
-/// The review's choices, in page order (a choice is where its first option is).
+/// One option of a choice: a page, or several pages showing the same design.
+pub struct ChoiceOption<'a> {
+    /// The option's name (`Page::option`), or its only page's id.
+    pub key: &'a str,
+    /// Named with `Page::option` (it can span pages).
+    pub named: bool,
+    pub pages: Vec<&'a Page>,
+}
+
+impl ChoiceOption<'_> {
+    /// `{id, title}`, and the pages of a named option.
+    pub fn json(&self) -> Value {
+        match self.named {
+            true => json!({
+                "id": self.key,
+                "title": self.key,
+                "pages": self.pages.iter().map(|p| json!({ "id": p.id, "title": p.title })).collect::<Vec<_>>(),
+            }),
+            false => json!({ "id": self.pages[0].id, "title": self.pages[0].title }),
+        }
+    }
+}
+
+/// The review's choices, in page order (a choice is where its first option is;
+/// an option where its first page is).
 pub fn choices(review: &Review) -> Vec<Choice<'_>> {
     let mut out: Vec<Choice> = Vec::new();
     for page in review.pages.iter().filter(|p| !p.removed) {
@@ -143,9 +169,18 @@ pub fn choices(review: &Review) -> Vec<Choice<'_>> {
                 out.len() - 1
             }
         };
-        out[at].options.push(page);
+        let choice = &mut out[at];
+        let key = page.option_key();
+        let option = match choice.options.iter().position(|o| o.key == key) {
+            Some(i) => i,
+            None => {
+                choice.options.push(ChoiceOption { key, named: page.option.is_some(), pages: Vec::new() });
+                choice.options.len() - 1
+            }
+        };
+        choice.options[option].pages.push(page);
         if page.chosen {
-            out[at].chosen = Some(page);
+            choice.chosen = Some(option);
         }
     }
     out
@@ -464,6 +499,9 @@ pub fn export_review_with(review: &Review, read: Option<ReadText>) -> Result<Fee
         entry.insert("images".into(), Value::Object(images));
         if let Some(choice) = &page.choice {
             entry.insert("choice".into(), json!(choice));
+            if let Some(option) = &page.option {
+                entry.insert("option".into(), json!(option));
+            }
             entry.insert("chosen".into(), json!(page.chosen));
         }
         if let Some(context) = &page.context {
@@ -489,8 +527,11 @@ pub fn export_review_with(review: &Review, read: Option<ReadText>) -> Result<Fee
     let choices: Vec<Value> = choices(review)
         .iter()
         .map(|c| {
-            let page = |p: &Page| json!({ "id": p.id, "title": p.title });
-            json!({ "choice": c.name, "chosen": c.chosen.map(page), "options": c.options.iter().map(|p| page(p)).collect::<Vec<_>>() })
+            json!({
+                "choice": c.name,
+                "chosen": c.chosen.map(|i| c.options[i].json()),
+                "options": c.options.iter().map(ChoiceOption::json).collect::<Vec<_>>(),
+            })
         })
         .collect();
     if !choices.is_empty() {

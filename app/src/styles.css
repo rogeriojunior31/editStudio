@@ -1185,6 +1185,14 @@ button.page-url:hover .page-url-open {
   color: var(--text-2);
   font-variant-numeric: tabular-nums;
 }
+/* Fixed widths: the arrows stay put while stepping through options. */
+.choice-bar .choice-what {
+  width: 170px;
+}
+.choice-bar .choice-choose {
+  width: 156px;
+  justify-content: center;
+}
 .choice-bar .divider {
   margin: 0 4px;
 }
@@ -1237,6 +1245,12 @@ button.page-url:hover .page-url-open {
 .page-choice-head .icon-btn {
   width: 22px;
   height: 22px;
+}
+.page-option-name {
+  padding: 6px 6px 2px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text);
 }
 .badge-chosen {
   display: inline-flex;
@@ -1321,7 +1335,19 @@ button.page-url:hover .page-url-open {
   display: block;
   background: var(--canvas);
 }
-.option-shot img {
+.option-page {
+  margin: 0;
+}
+.option-page + .option-page {
+  border-top: 1px solid var(--line);
+}
+.option-page figcaption {
+  padding: 6px 10px;
+  font-size: 11px;
+  color: var(--text-2);
+  background: var(--panel);
+}
+.option-page img {
   display: block;
   width: 100%;
   height: auto;

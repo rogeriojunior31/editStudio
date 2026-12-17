@@ -169,6 +169,9 @@ enum Command {
         /// The pages are options for the person to pick one of: name the decision, e.g. "Header layout".
         #[arg(long, value_name = "NAME")]
         choice: Option<String>,
+        /// With --choice: the pages are together one option of it (the same design on several pages).
+        #[arg(long, value_name = "NAME", requires = "choice")]
+        option: Option<String>,
         #[command(flatten)]
         sheet: SheetArgs,
         #[command(flatten)]
@@ -199,6 +202,9 @@ enum Command {
         /// The page is an option of this choice: pages with the same NAME are alternatives the person picks one of.
         #[arg(long, value_name = "NAME")]
         choice: Option<String>,
+        /// The page belongs to this option of --choice: pages with the same option are picked together.
+        #[arg(long, value_name = "NAME")]
+        option: Option<String>,
         #[command(flatten)]
         sheet: SheetArgs,
         #[command(flatten)]
@@ -626,6 +632,7 @@ fn recapture(project: &Path, ids: &[String], browser: Option<PathBuf>, wait: u64
                 after: None,
                 pixel_ratio: None,
                 choice: None,
+                option: None,
                 last_review: last_review.clone(),
             };
             recaptured.push(rounds::add(project, r, &url, page, args)?);
@@ -637,13 +644,14 @@ fn recapture(project: &Path, ids: &[String], browser: Option<PathBuf>, wait: u64
 fn run(command: Command) -> (String, Outcome) {
     use Command as C;
     let (name, result) = match command {
-        C::New { project, title, pages, pixel_ratio, choice, sheet, web } => {
-            let result = web.settings().and_then(|web| rounds::new(&project, title, &pages, pixel_ratio, choice, &sheet.sheet(), &web));
+        C::New { project, title, pages, pixel_ratio, choice, option, sheet, web } => {
+            let result =
+                web.settings().and_then(|web| rounds::new(&project, title, &pages, pixel_ratio, choice, option, &sheet.sheet(), &web));
             ("new", result)
         }
-        C::Add { project, image, id, title, replace, after, context, pixel_ratio, choice, sheet, web } => {
+        C::Add { project, image, id, title, replace, after, context, pixel_ratio, choice, option, sheet, web } => {
             let last_review = last_review(&project);
-            let args = rounds::AddArgs { id, title, replace, context, after, pixel_ratio, choice, last_review };
+            let args = rounds::AddArgs { id, title, replace, context, after, pixel_ratio, choice, option, last_review };
             ("add", web.settings().and_then(|web| add_pages(&project, &image, &sheet.sheet(), &web, args)))
         }
         C::Login { url, forget, browser, timeout } => {

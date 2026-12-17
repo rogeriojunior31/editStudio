@@ -121,6 +121,8 @@ struct PageFile {
     removed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     choice: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    option: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     chosen: bool,
 }
@@ -324,6 +326,7 @@ pub(crate) fn save_locked(review: &Review, dir: &Path) -> Result<u64, ProjectErr
             animation: page.animation.clone(),
             removed: page.removed,
             choice: page.choice.clone(),
+            option: page.option.clone(),
             chosen: page.chosen,
         });
     }
@@ -420,6 +423,7 @@ pub fn load_project(dir: &Path) -> Result<Review, ProjectError> {
             animation: p.animation,
             removed: p.removed,
             choice: p.choice,
+            option: p.option,
             chosen: p.chosen,
         });
     }

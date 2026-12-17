@@ -51,7 +51,11 @@ pub struct Page {
     /// The decision this page is an option of ("Header layout"): pages with
     /// the same choice are alternatives the person picks one of.
     pub choice: Option<String>,
-    /// The person picked this option of its choice.
+    /// The option of `choice` this page belongs to, when an option spans
+    /// several pages (the same design on home and pricing); else the page is
+    /// an option by itself.
+    pub option: Option<String>,
+    /// The person picked this page's option.
     pub chosen: bool,
 }
 
@@ -71,8 +75,14 @@ impl Page {
             animation: None,
             removed: false,
             choice: None,
+            option: None,
             chosen: false,
         }
+    }
+
+    /// Which option of its choice this page shows: its option's name, or its own id.
+    pub fn option_key(&self) -> &str {
+        self.option.as_deref().unwrap_or(&self.id)
     }
 
     pub fn size(&self) -> Size {

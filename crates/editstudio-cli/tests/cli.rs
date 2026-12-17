@@ -696,3 +696,39 @@ fn options_of_a_choice_ask_the_person_to_pick_one_and_the_feedback_says_which() 
     assert_eq!(feedback["choices"][0]["chosen"], Value::Null);
     assert_eq!((&feedback["pages"][0]["choice"], &feedback["pages"][0]["chosen"]), (&Value::from("Header layout"), &Value::Bool(false)));
 }
+
+#[test]
+fn an_option_can_span_pages_and_is_picked_as_a_whole() {
+    let dir = Dir::new("option-pages");
+    let p = setup(&dir);
+    for (option, shade) in [("pill", 60), ("dark", 160)] {
+        for page in ["home", "pricing"] {
+            let shot = dir.path(&format!("{page}-{option}.png"));
+            screenshot(&shot, shade);
+            let id = format!("{page}-{option}");
+            let (code, out) = run(&[&"add", &p, &shot, &"--id", &id, &"--choice", &"Header", &"--option", &option]);
+            assert_eq!((code, &out["page"]["option"]), (0, &Value::from(option)), "{out}");
+        }
+    }
+    // An option belongs to a choice.
+    let (code, out) = run(&[&"add", &p, &dir.path("home-pill.png"), &"--id", &"x", &"--option", &"pill"]);
+    assert_eq!((code, out["error"]["code"].as_str()), (2, Some("invalid_arguments")), "{out}");
+
+    // Picking one page picks its whole option.
+    assert_eq!(run(&[&"choose", &p, &"pricing-dark"]).0, 0);
+    let status = run(&[&"status", &p]).1;
+    let chosen: Vec<(&str, bool)> =
+        status["pages"].as_array().unwrap()[2..].iter().map(|p| (p["id"].as_str().unwrap(), p["chosen"].as_bool().unwrap())).collect();
+    assert_eq!(chosen, [("home-pill", false), ("pricing-pill", false), ("home-dark", true), ("pricing-dark", true)]);
+
+    let (code, out) = run(&[&"export", &p, &"--output", &dir.path("fb")]);
+    assert_eq!(code, 0, "{out}");
+    let feedback: Value = serde_json::from_str(&std::fs::read_to_string(dir.path("fb").join("feedback.json")).unwrap()).unwrap();
+    let dark = serde_json::json!({
+        "id": "dark", "title": "dark",
+        "pages": [{ "id": "home-dark", "title": "home-dark" }, { "id": "pricing-dark", "title": "pricing-dark" }],
+    });
+    assert_eq!(feedback["choices"][0]["chosen"], dark);
+    assert_eq!(feedback["choices"][0]["options"].as_array().unwrap().len(), 2);
+    assert_eq!(feedback["choices"][0]["options"][1], dark);
+}

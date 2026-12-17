@@ -152,6 +152,9 @@ pub fn page_summary(project: &Path, page: &Page) -> Value {
     }
     if let Some(choice) = &page.choice {
         v["choice"] = json!(choice);
+        if let Some(option) = &page.option {
+            v["option"] = json!(option);
+        }
         v["chosen"] = json!(page.chosen);
     }
     if let Some(animation) = &page.animation {
@@ -257,28 +260,39 @@ fn url_spec(spec: &str) -> Option<(Option<&str>, &str)> {
     }
 }
 
-/// The name of a choice between options: what the person decides, in a few words.
-pub fn checked_choice(choice: Option<String>) -> Result<Option<String>, Failure> {
-    match choice.map(|c| c.trim().to_owned()) {
-        Some(c) if c.is_empty() || c.chars().count() > 80 => {
-            Err(Failure::invalid("--choice is the decision in 1-80 characters, e.g. \"Header layout\""))
-        }
+/// The name of a choice between options (`--choice`), or of an option
+/// (`--option`): a few words.
+pub fn checked_name(flag: &str, name: Option<String>) -> Result<Option<String>, Failure> {
+    match name.map(|c| c.trim().to_owned()) {
+        Some(c) if c.is_empty() || c.chars().count() > 80 => Err(Failure::invalid(format!("{flag} is a name of 1-80 characters"))),
         c => Ok(c),
     }
 }
 
-/// `choice`: every page is an option of it, for the person to pick one.
+/// A choice and an option name, checked: an option belongs to a choice.
+pub fn checked_choice(choice: Option<String>, option: Option<String>) -> Result<(Option<String>, Option<String>), Failure> {
+    let (choice, option) = (checked_name("--choice", choice)?, checked_name("--option", option)?);
+    if option.is_some() && choice.is_none() {
+        return Err(Failure::invalid("--option names an option of a --choice: pass both"));
+    }
+    Ok((choice, option))
+}
+
+/// `choice`: every page is an option of it, for the person to pick one; with
+/// `option`, the pages are together one option of it.
+#[allow(clippy::too_many_arguments)]
 pub fn new(
     project: &Path,
     title: String,
     specs: &[String],
     pixel_ratio: Option<f64>,
     choice: Option<String>,
+    option: Option<String>,
     sheet: &Sheet,
     web: &crate::web::Settings,
 ) -> Outcome {
     let pixel_ratio = checked_ratio(pixel_ratio)?;
-    let choice = checked_choice(choice)?;
+    let (choice, option) = checked_choice(choice, option)?;
     if project.join(PROJECT_FILE).exists() || project.read_dir().is_ok_and(|mut d| d.next().is_some()) {
         return Err(Failure::new("output_exists", 5, format!("{} already exists and is not empty", project.display())));
     }
@@ -333,6 +347,7 @@ pub fn new(
         page.pixel_ratio = pixel_ratio.or(loaded.pixel_ratio).unwrap_or(1.0);
         page.context = loaded.context;
         page.choice = choice.clone();
+        page.option = option.clone();
         if let Some(capture) = loaded.capture {
             captures.push(json!({ "page": page.id, "capture": capture }));
         }
@@ -357,6 +372,8 @@ pub struct AddArgs {
     pub pixel_ratio: Option<f64>,
     /// The page is an option of this choice (a replaced page keeps its own by default).
     pub choice: Option<String>,
+    /// The option of `choice` the page belongs to, when an option spans pages.
+    pub option: Option<String>,
     /// When the person last finished a review of this project, if ever.
     pub last_review: Option<String>,
 }
@@ -385,7 +402,11 @@ pub fn checked_ratio(ratio: Option<f64>) -> Result<Option<f64>, Failure> {
 /// takes seconds, too long to hold the project.
 pub fn add(project: &Path, review: &mut Review, target: &str, loaded: Loaded, args: AddArgs) -> Outcome {
     let pixel_ratio = checked_ratio(args.pixel_ratio)?;
-    let choice = checked_choice(args.choice)?;
+    let (choice, option) = match (&args.choice, &args.option) {
+        // A replaced page keeps its choice: --option alone renames its option.
+        (None, Some(_)) if args.replace => (None, checked_name("--option", args.option)?),
+        _ => checked_choice(args.choice, args.option)?,
+    };
     let context = args
         .context
         .map(|c| serde_json::from_str::<Value>(&c))
@@ -416,6 +437,7 @@ pub fn add(project: &Path, review: &mut Review, target: &str, loaded: Loaded, ar
             page.previous = previous_of(old, args.last_review.as_deref());
             // Still an option, but a new one: the person picks again.
             page.choice = choice.or_else(|| old.choice.clone());
+            page.option = option.or_else(|| old.option.clone()).filter(|_| page.choice.is_some());
             review.pages[i] = page;
             i
         }
@@ -428,6 +450,7 @@ pub fn add(project: &Path, review: &mut Review, target: &str, loaded: Loaded, ar
             page.context = context;
             page.pixel_ratio = pixel_ratio.unwrap_or(1.0);
             page.choice = choice;
+            page.option = option;
             let at = match &args.after {
                 Some(after) => page_index(review, Some(after))? + 1,
                 None => review.pages.len(),
@@ -483,8 +506,8 @@ pub fn set_removed(review: &mut Review, id: &str, removed: bool) -> Outcome {
     Ok(json!({ "page": id, "removed": removed }))
 }
 
-/// Picks the page as the option of its choice (the others of it are unpicked),
-/// or unpicks it: what the review window does.
+/// Picks the page's option of its choice (every page of that option; the other
+/// options are unpicked), or unpicks it: what the review window does.
 pub fn set_chosen(review: &mut Review, id: &str, chosen: bool) -> Outcome {
     let index = page_index(review, Some(id))?;
     let Some(choice) = review.pages[index].choice.clone() else {
@@ -493,12 +516,13 @@ pub fn set_chosen(review: &mut Review, id: &str, chosen: bool) -> Outcome {
     if review.pages[index].removed {
         return Err(Failure::invalid(format!("page {id:?} is out of the review: restore it first")));
     }
-    for (i, page) in review.pages.iter_mut().enumerate() {
+    let option = review.pages[index].option_key().to_owned();
+    for page in review.pages.iter_mut() {
         if page.choice.as_deref() == Some(choice.as_str()) {
-            page.chosen = chosen && i == index;
+            page.chosen = chosen && !page.removed && page.option_key() == option;
         }
     }
-    Ok(json!({ "page": id, "choice": choice, "chosen": chosen }))
+    Ok(json!({ "page": id, "choice": choice, "option": option, "chosen": chosen }))
 }
 
 pub fn remove(review: &mut Review, id: &str) -> Outcome {

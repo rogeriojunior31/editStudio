@@ -37,7 +37,9 @@ export type Page = {
   removed: boolean;
   /** The decision this page is an option of: the person picks one option of each. */
   choice: string | null;
-  /** The person picked this option. */
+  /** The option of `choice` this page shows when an option spans pages; else the page is one by itself. */
+  option: string | null;
+  /** The person picked this page's option. */
   chosen: boolean;
   look: string;
   /** Sprite sheet or GIF: where each frame is, clip by clip. */

@@ -80,7 +80,13 @@ export function PagesPanel({ pages, current, onPick, onRemove, onRestore, onComp
                   </button>
                 )}
               </div>
-              {e.options.map(row)}
+              {e.options.map((p, i) => (
+                <div key={p.id}>
+                  {/* An option spanning pages is named above its first page. */}
+                  {p.option && p.option !== e.options[i - 1]?.option && <div className="page-option-name">{p.option}</div>}
+                  {row(p)}
+                </div>
+              ))}
             </div>
           ),
         )}

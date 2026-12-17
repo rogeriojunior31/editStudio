@@ -45,10 +45,21 @@ editstudio new .editstudio/<review-name> --title "<title>" --choice "Header layo
   --page header-centered=http://localhost:5174/ --page header-pill=http://localhost:5175/
 ```
 
+A decision that shows on several pages (a header or theme on home and pricing):
+give every option the same pages, in the same order, and name the option with
+`--option`, so the person compares and picks whole options:
+
+```sh
+editstudio new .editstudio/<review-name> --title "<title>" --choice "Header layout" --option pill \
+  --page home-pill=http://localhost:5174/ --page pricing-pill=http://localhost:5174/pricing
+editstudio add .editstudio/<review-name> http://localhost:5175/ --id home-dark --choice "Header layout" --option dark
+editstudio add .editstudio/<review-name> http://localhost:5175/pricing --id pricing-dark --choice "Header layout" --option dark
+```
+
 Options next to pages already in a review: `add <project> <url> --id <option-id>
 --choice "<decision>"` (pages with the same choice name are options of one
 decision; `--after <id>` places them). Through MCP: `start_review` with
-`choice`.
+`choice`, and `options` (each `{name, pages}`) when options span pages.
 
 Look at each option's `image` as in SKILL.md step 3, then review (step 4).
 Tell the person the options are side by side under **Compare all** and that
@@ -58,7 +69,8 @@ to it.
 ## 3. Read the choice
 
 The feedback's `choices` lists each decision with `options` and `chosen`
-(`{id, title}`, or `null`). The review response has `choices` with the chosen
+(`{id, title}`, or `null`; an option with `--option` is named by `id` and lists
+its `pages`). The review response has `choices` with the chosen
 id too.
 
 - `chosen` set: that option wins. Items on it are changes to make on top.

@@ -44,7 +44,8 @@ token or component. Next rounds refresh the pages your changes touched, shared c
 removedPages are pages the person took out of the review: leave them out.\n\
 Options: when the person asks for alternatives to choose from, build each as a prototype in its own \
 git worktree (.editstudio/worktrees/<id>, branch editstudio/<id>), leaving the working tree as it is, \
-and start one review with choice set: they compare them side by side and pick one. The feedback's \
+and start one review with choice set (options with name and pages when each shows on several \
+pages): they compare them side by side and pick one. The feedback's \
 choices names the chosen option (null: none fits, read the notes). Apply only the chosen one's diff \
 to the working tree, then remove every option worktree and branch right away.";
 
@@ -128,11 +129,15 @@ fn tools() -> Value {
                 "title": { "type": "string", "description": "Name of the review, shown to the person." },
                 "devices": { "type": "array", "items": { "type": "string" }, "description": "Take each URL on these screens, one page each: mobile, tablet, desktop or WxH (e.g. 1920x1080)." },
                 "choice": { "type": "string", "description": "The pages are options for the person to pick one of (prototypes of a design, each from its own worktree): name the decision, e.g. 'Header layout'. The feedback's choices says which was picked." },
+                "options": { "type": "array", "description": "With choice, instead of pages: options that each show on several pages (the same header on home and pricing). Use the same pages, in the same order, for every option.", "items": { "type": "object", "properties": {
+                    "name": { "type": "string", "description": "The option's name, e.g. 'pill'." },
+                    "pages": pages
+                }, "required": ["name", "pages"] } },
                 "theme": { "type": "string", "enum": ["system", "light", "dark"], "description": "Color scheme web pages are asked for." },
                 "first_screen_only": { "type": "boolean", "description": "Take only the first screen of web pages instead of the whole page." },
                 "steps": { "type": "array", "items": { "type": "string" }, "description": "Do this on each web page before taking it, in order: click:SELECTOR, hover:SELECTOR, wait:MS or eval:JAVASCRIPT (open a menu, a dialog, a hover state)." },
                 "project": { "type": "string", "description": "Folder for the review project (new or empty). Default: a new folder in editStudio's data folder. A folder in the codebase, like .editstudio/<name>, keeps rounds together." }
-            }, "required": ["pages"] }
+            } }
         },
         {
             "name": "wait_for_feedback",
@@ -267,8 +272,37 @@ fn strings(args: &Value, name: &str) -> Vec<String> {
     args[name].as_array().map(|a| a.iter().filter_map(Value::as_str).map(str::to_owned).collect()).unwrap_or_default()
 }
 
+/// `ID=TARGET` as `(Some(ID), TARGET)`, else `(None, spec)`: how `add` takes a page.
+fn split_spec(spec: &str) -> (Option<&str>, &str) {
+    match spec.split_once('=') {
+        Some((id, target)) if editstudio_core::review::valid_page_id(id) && !Path::new(spec).exists() => (Some(id), target),
+        _ => (None, spec),
+    }
+}
+
 fn start_review(args: &Value) -> ToolResult {
-    let pages = strings(args, "pages");
+    // Options that span pages: (name, pages) each; else the plain page list.
+    let options: Vec<(String, Vec<String>)> = args["options"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|o| (o["name"].as_str().unwrap_or_default().to_owned(), strings(o, "pages")))
+        .collect();
+    if !options.is_empty() {
+        if string_arg(args, "choice").is_none() {
+            return Err("options needs choice: the name of the decision".into());
+        }
+        if !strings(args, "pages").is_empty() {
+            return Err("pass pages or options, not both".into());
+        }
+        if options.iter().any(|(name, pages)| name.trim().is_empty() || pages.is_empty()) {
+            return Err("each option needs a name and pages".into());
+        }
+    }
+    let pages = match options.first() {
+        Some((_, pages)) => pages.clone(),
+        None => strings(args, "pages"),
+    };
     if pages.is_empty() {
         return Err("pages is required: URLs or screenshot paths".into());
     }
@@ -277,33 +311,59 @@ fn start_review(args: &Value) -> ToolResult {
         Some(p) => PathBuf::from(p),
         None => default_project(&title)?,
     };
+    // How every page is taken, the same for each option.
+    let mut how: Vec<OsString> = Vec::new();
+    let devices = strings(args, "devices");
+    if !devices.is_empty() {
+        how.extend(["--devices".into(), devices.join(",").into()]);
+    }
+    if let Some(theme) = string_arg(args, "theme") {
+        how.extend(["--theme".into(), theme.into()]);
+    }
+    if args["first_screen_only"] == true {
+        how.push("--viewport-only".into());
+    }
+    for step in strings(args, "steps") {
+        how.extend(["--do".into(), step.into()]);
+    }
+    let mut choice: Vec<OsString> = Vec::new();
+    if let Some(name) = string_arg(args, "choice") {
+        choice.extend(["--choice".into(), name.into()]);
+    }
     let mut command: Vec<OsString> = vec!["new".into(), project.clone().into(), "--title".into(), title.into()];
     for page in &pages {
         command.extend(["--page".into(), page.into()]);
     }
-    let devices = strings(args, "devices");
-    if !devices.is_empty() {
-        command.extend(["--devices".into(), devices.join(",").into()]);
-    }
-    if let Some(choice) = string_arg(args, "choice") {
-        command.extend(["--choice".into(), choice.into()]);
-    }
-    if let Some(theme) = string_arg(args, "theme") {
-        command.extend(["--theme".into(), theme.into()]);
-    }
-    if args["first_screen_only"] == true {
-        command.push("--viewport-only".into());
-    }
-    for step in strings(args, "steps") {
-        command.extend(["--do".into(), step.into()]);
+    command.extend(how.iter().cloned());
+    command.extend(choice.iter().cloned());
+    if let Some((name, _)) = options.first() {
+        command.extend(["--option".into(), name.into()]);
     }
     let created = cli(&command)?;
+    let mut summaries: Vec<Value> = created["pages"].as_array().cloned().unwrap_or_default();
+    for (name, pages) in options.iter().skip(1) {
+        for spec in pages {
+            let (id, target) = split_spec(spec);
+            let mut command: Vec<OsString> = vec!["add".into(), project.clone().into(), target.into()];
+            if let Some(id) = id {
+                command.extend(["--id".into(), id.into()]);
+            }
+            command.extend(how.iter().cloned());
+            command.extend(choice.iter().cloned());
+            command.extend(["--option".into(), name.into()]);
+            let added = cli(&command)?;
+            match added.get("pages").and_then(Value::as_array) {
+                Some(several) => summaries.extend(several.iter().map(|a| a["page"].clone())),
+                None => summaries.push(added["page"].clone()),
+            }
+        }
+    }
     let round = begin_round(&project)?;
     Ok(vec![text_json(&json!({
         "status": "open",
         "project": created["project"],
         "round": round,
-        "pages": created["pages"],
+        "pages": summaries,
         "captures": created.get("captures"),
         "next": "The editStudio window is open for the person. Tell them, then call wait_for_feedback with this project.",
     }))])
@@ -578,6 +638,21 @@ mod tests {
         let r = call_tool(&json!({ "name": "start_review", "arguments": {} }));
         assert_eq!(r["isError"], true);
         assert!(r["content"][0]["text"].as_str().unwrap().contains("pages"));
+    }
+
+    #[test]
+    fn options_need_a_choice_names_and_pages() {
+        let error = |arguments: Value| {
+            let r = call_tool(&json!({ "name": "start_review", "arguments": arguments }));
+            assert_eq!(r["isError"], true, "{r}");
+            r["content"][0]["text"].as_str().unwrap().to_owned()
+        };
+        let options = json!([{ "name": "pill", "pages": ["home=a.png"] }]);
+        assert!(error(json!({ "options": options })).contains("choice"));
+        assert!(error(json!({ "options": options, "choice": "Header", "pages": ["x.png"] })).contains("not both"));
+        assert!(error(json!({ "options": [{ "name": " ", "pages": ["a.png"] }], "choice": "Header" })).contains("name"));
+        assert_eq!(split_spec("home-pill=http://localhost:5175/"), (Some("home-pill"), "http://localhost:5175/"));
+        assert_eq!(split_spec("shots/home.png"), (None, "shots/home.png"));
     }
 
     #[test]

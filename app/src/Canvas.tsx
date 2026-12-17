@@ -46,6 +46,8 @@ type Props = {
   snapRect(rect: Rect): Promise<Rect | null>;
   /** Smart select is on: only its answers are offered while hovering. */
   smartReady: boolean;
+  /** Pixels at the top that a bar over the canvas covers (the choice bar): fitting leaves them free. */
+  topInset?: number;
   onPointer(p: XY | null): void;
   onZoom(z: number): void;
 };
@@ -228,14 +230,16 @@ export function Canvas(props: Props) {
     const left = beforeX;
     const w = page.size.w - left;
     const h = Math.max(page.size.h, compare === "side" && previous ? previous.size.h : 0);
-    const scale = Math.min((size.w - pad * 2) / w, (size.h - pad * 2) / h, 2);
-    const fitted = { scale, ox: (size.w - w * scale) / 2 - left * scale, oy: Math.max(pad, (size.h - h * scale) / 2) };
+    // The before/after bar and the choice bar sit over the top of the canvas.
+    const inset = (previous && !player ? 44 : 0) + (props.topInset ?? 0);
+    const scale = Math.min((size.w - pad * 2) / w, (size.h - inset - pad * 2) / h, 2);
+    const fitted = { scale, ox: (size.w - w * scale) / 2 - left * scale, oy: inset + Math.max(pad, (size.h - inset - h * scale) / 2) };
     lastFit.current = fitted;
     setView(fitted);
-  }, [size.w, size.h, page.size.w, page.size.h, beforeX, compare, previous, frame?.w, frame?.h, player]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [size.w, size.h, page.size.w, page.size.h, beforeX, compare, previous, frame?.w, frame?.h, player, props.topInset]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Fit on a new page or screenshot, on request, or when the view changes.
-  useEffect(fit, [page.id, page.size.w, page.size.h, props.fitSignal, size.w > 0, compare, player, clipIndex]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(fit, [page.id, page.size.w, page.size.h, props.fitSignal, size.w > 0, compare, player, clipIndex, props.topInset]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // A resized window refits the page, unless the person zoomed or panned since.
   useEffect(() => {

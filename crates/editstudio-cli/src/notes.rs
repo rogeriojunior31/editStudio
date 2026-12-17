@@ -180,6 +180,7 @@ pub fn page_view(page: &Page) -> Value {
         "hasFeedback": page.has_feedback(),
         "removed": page.removed,
         "choice": page.choice,
+        "option": page.option,
         "chosen": page.chosen,
         "animation": page.animation,
         // The web page it was taken from, when it was.

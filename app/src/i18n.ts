@@ -22,6 +22,7 @@ const en = {
   "pages.restore": "Restore",
   "choice.pickOne": "Pick one",
   "choice.option": "Option {i} of {n}",
+  "choice.namedOption": "{name} · option {i} of {n}",
   "choice.choose": "Choose this option",
   "choice.chosen": "Chosen",
   "choice.compare": "Compare all",

@@ -251,7 +251,7 @@ export function App() {
 
   async function choose(id: string, chosen: boolean) {
     const p = project?.pages.find((x) => x.id === id);
-    if (!(await run(api.chooseOption(id, chosen))) && chosen && p) flash(t("choice.chosenToast", { page: p.title, choice: p.choice ?? "" }));
+    if (!(await run(api.chooseOption(id, chosen))) && chosen && p) flash(t("choice.chosenToast", { page: p.option ?? p.title, choice: p.choice ?? "" }));
   }
 
   async function pickFolder() {
@@ -423,6 +423,7 @@ export function App() {
         moveBlock={moveBlock}
         snapRect={snapRect}
         smartReady={smart.state === "ready"}
+        topInset={page.choice ? 56 : 0}
         onPointer={setPointer}
         onZoom={setZoom}
       />
