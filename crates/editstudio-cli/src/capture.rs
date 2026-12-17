@@ -124,7 +124,7 @@ pub fn capture(subject: Subject, crop: Option<Rect>, output: &Path, overwrite: b
         }
         Subject::Url(page) => {
             let shot = crate::web::take(&page)?;
-            context = Some(crate::web::context(&shot));
+            context = Some(crate::web::context(&page, &shot));
             let source = crate::web::describe(&page, &shot);
             (shot.image, page.scale as f32, source)
         }

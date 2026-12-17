@@ -73,9 +73,42 @@ pub fn describe(page: &Page, shot: &Shot) -> Value {
     source
 }
 
-/// The context a page keeps: where it came from, for the agent reading feedback.
-pub fn context(shot: &Shot) -> Value {
-    json!({ "url": shot.url, "title": shot.title })
+/// The context a page keeps: where it came from, for the agent reading
+/// feedback, and how it was taken, so `recapture` takes it the same way.
+pub fn context(page: &Page, shot: &Shot) -> Value {
+    let mut context = json!({
+        "url": shot.url,
+        "title": shot.title,
+        "viewport": { "w": page.viewport.0, "h": page.viewport.1 },
+        "fullPage": page.full,
+    });
+    if page.theme != Theme::System {
+        context["theme"] = json!(if page.theme == Theme::Dark { "dark" } else { "light" });
+    }
+    context
+}
+
+/// How to take again a page that `context` describes: `base` (the browser,
+/// the wait) with the page's URL, window, extent, theme and `scale`.
+/// `None` when the page did not come from a URL.
+pub fn again(base: &Page, context: Option<&Value>, scale: f64) -> Option<Page> {
+    let context = context?;
+    let url = context["url"].as_str().filter(|u| is_url(u))?;
+    let mut page = base.at(url);
+    let size = |key: &str| context["viewport"][key].as_u64().map(|v| v.clamp(200, 4000) as u32);
+    if let (Some(w), Some(h)) = (size("w"), size("h")) {
+        page.viewport = (w, h);
+    }
+    if let Some(full) = context["fullPage"].as_bool() {
+        page.full = full;
+    }
+    page.theme = match context["theme"].as_str() {
+        Some("dark") => Theme::Dark,
+        Some("light") => Theme::Light,
+        _ => Theme::System,
+    };
+    page.scale = scale.clamp(1.0, 4.0);
+    Some(page)
 }
 
 pub struct Shot {
@@ -252,8 +285,11 @@ impl Drop for Browser {
 }
 
 fn new_profile() -> Result<PathBuf, Failure> {
+    // Pages load side by side: the counter keeps their profiles apart.
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-    let profile = std::env::temp_dir().join(format!("editstudio-browser-{}-{nanos}", std::process::id()));
+    let profile = std::env::temp_dir().join(format!("editstudio-browser-{}-{nanos}-{n}", std::process::id()));
     std::fs::create_dir_all(&profile).map_err(|e| Failure::io(format!("{}: {e}", profile.display())))?;
     Ok(profile)
 }
@@ -328,9 +364,11 @@ impl Socket {
     }
 }
 
-/// Scrolls the page to the bottom a screen at a time, so lazy images load, then back up.
+/// Scrolls the page to the bottom a screen at a time, so lazy images load,
+/// then back up. A page that fits on one screen has nothing to load.
 const SCROLL_THROUGH: &str = "(async () => {
   const pause = ms => new Promise(r => setTimeout(r, ms));
+  if (document.documentElement.scrollHeight <= innerHeight) return;
   for (let y = 0; y < document.documentElement.scrollHeight && y < 60000; y += innerHeight) {
     scrollTo(0, y);
     await pause(120);
@@ -364,135 +402,66 @@ fn unreachable(page: &Page, e: Failure) -> Failure {
     failed(format!("{} could not be opened: {reason}", page.url)).with("url", page.url.clone())
 }
 
+/// Takes one page.
 pub fn take(page: &Page) -> Result<Shot, Failure> {
-    let path = find_browser(page.browser.clone())?;
-    let mut shot = match kind_of(&path) {
-        Kind::Chromium => take_chromium(page, &path)?,
-        Kind::Firefox => take_firefox(page, &path)?,
-    };
-    shot.browser = path;
-    Ok(shot)
+    take_all(std::slice::from_ref(page)).pop().unwrap_or_else(|| Err(failed("nothing to take")))
 }
 
-fn take_chromium(page: &Page, path: &Path) -> Result<Shot, Failure> {
-    let profile = new_profile()?;
-    let child = Command::new(path)
-        .arg("--headless=new")
-        .arg("--remote-debugging-port=0")
-        .arg(format!("--user-data-dir={}", profile.display()))
-        .arg(format!("--window-size={},{}", page.viewport.0, page.viewport.1))
-        .args([
-            "--no-first-run",
-            "--no-default-browser-check",
-            "--disable-extensions",
-            "--disable-sync",
-            "--disable-background-networking",
-            "--hide-scrollbars",
-            "--mute-audio",
-            "about:blank",
-        ])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| not_started(path, e))?;
-    let _browser = Browser { child, profile: profile.clone() };
-    // The browser writes the port it picked, and its endpoint, to this file.
-    let file = profile.join("DevToolsActivePort");
-    let start = Instant::now();
-    let endpoint = loop {
-        if let Ok(text) = std::fs::read_to_string(&file) {
-            let mut lines = text.lines();
-            if let (Some(port), Some(endpoint)) = (lines.next(), lines.next()) {
-                break format!("ws://127.0.0.1:{}{}", port.trim(), endpoint.trim());
+fn copy(e: &Failure) -> Failure {
+    Failure { code: e.code, message: e.message.clone(), exit: e.exit, details: e.details.clone() }
+}
+
+/// Takes several pages, results in the same order, starting each browser once:
+/// pages that share a browser load one after another, each in a tab of its own.
+/// (Firefox reads the theme when it starts, so it starts once per theme.)
+pub fn take_all(pages: &[Page]) -> Vec<Result<Shot, Failure>> {
+    let mut results: Vec<Option<Result<Shot, Failure>>> = pages.iter().map(|_| None).collect();
+    let mut groups: Vec<(PathBuf, Theme, Vec<usize>)> = Vec::new();
+    for (i, page) in pages.iter().enumerate() {
+        match find_browser(page.browser.clone()) {
+            Err(e) => results[i] = Some(Err(e)),
+            Ok(path) => {
+                let theme = if kind_of(&path) == Kind::Firefox { page.theme } else { Theme::System };
+                match groups.iter_mut().find(|g| g.0 == path && g.1 == theme) {
+                    Some(group) => group.2.push(i),
+                    None => groups.push((path, theme, vec![i])),
+                }
             }
         }
-        if start.elapsed() > Duration::from_secs(20) {
-            return Err(failed(format!("{} started but did not open its DevTools port", path.display())));
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    };
-    let mut socket = Socket::connect(&endpoint)?;
-
-    let target = socket.cdp(None, "Target.createTarget", json!({ "url": "about:blank" }))?;
-    let attached = socket.cdp(None, "Target.attachToTarget", json!({ "targetId": target["targetId"], "flatten": true }))?;
-    let session = attached["sessionId"].as_str().ok_or_else(|| failed("browser: no page session"))?.to_owned();
-    let s = Some(session.as_str());
-    socket.cdp(s, "Page.enable", json!({}))?;
-    socket.cdp(s, "Page.setLifecycleEventsEnabled", json!({ "enabled": true }))?;
-    let (width, height) = page.viewport;
-    socket.cdp(
-        s,
-        "Emulation.setDeviceMetricsOverride",
-        json!({ "width": width, "height": height, "deviceScaleFactor": page.scale, "mobile": false }),
-    )?;
-    if page.theme != Theme::System {
-        let scheme = if page.theme == Theme::Dark { "dark" } else { "light" };
-        socket.cdp(
-            s,
-            "Emulation.setEmulatedMedia",
-            json!({ "features": [{ "name": "prefers-color-scheme", "value": scheme }] }),
-        )?;
     }
-
-    let navigation = socket.cdp(s, "Page.navigate", json!({ "url": page.url })).map_err(|e| unreachable(page, e))?;
-    if let Some(error) = navigation["errorText"].as_str().filter(|e| !e.is_empty()) {
-        return Err(unreachable(page, failed(error.to_owned())));
+    for (path, theme, indexes) in groups {
+        match Driver::open(&path, pages[indexes[0]].viewport, theme) {
+            Err(e) => {
+                for i in indexes {
+                    results[i] = Some(Err(copy(&e)));
+                }
+            }
+            Ok(mut driver) => {
+                for i in indexes {
+                    let shot = driver.take(&pages[i]).map(|shot| Shot { browser: path.clone(), ..shot });
+                    results[i] = Some(shot);
+                }
+            }
+        }
     }
-    // Loaded and the network quiet (no requests for half a second), or out of time.
-    let loader = navigation["loaderId"].clone();
-    let deadline = Instant::now() + LOAD_TIMEOUT;
-    let quiet = loop {
-        if let Some(i) = socket.events.iter().position(|e| {
-            e["sessionId"].as_str() == s
-                && e["method"] == "Page.lifecycleEvent"
-                && e["params"]["name"] == "networkIdle"
-                && (loader.is_null() || e["params"]["loaderId"] == loader)
-        }) {
-            socket.events.drain(..=i);
-            break true;
-        }
-        if Instant::now() >= deadline {
-            break false;
-        }
-        if let Some(event) = socket.receive()? {
-            socket.events.push(event);
-        }
-    };
-    std::thread::sleep(page.wait);
+    results.into_iter().map(|r| r.unwrap_or_else(|| Err(failed("the page was not taken")))).collect()
+}
 
-    let evaluate = |socket: &mut Socket, expression: &str| {
-        socket.cdp(s, "Runtime.evaluate", json!({ "expression": expression, "awaitPromise": true, "returnByValue": true }))
-    };
-    let content = if page.full {
-        evaluate(&mut socket, SCROLL_THROUGH)?;
-        let metrics = socket.cdp(s, "Page.getLayoutMetrics", json!({}))?;
-        metrics["cssContentSize"]["height"].as_f64().unwrap_or(height as f64)
-    } else {
-        height as f64
-    };
-    let (clip, truncated) = clip_height(page, content);
-    let shot = socket.cdp(
-        s,
-        "Page.captureScreenshot",
-        json!({
-            "format": "png",
-            "captureBeyondViewport": page.full,
-            "clip": { "x": 0, "y": 0, "width": width, "height": clip, "scale": 1 },
-        }),
-    )?;
-    let image = decode(&shot["data"])?;
-    let about = evaluate(&mut socket, "[document.title, location.href]")?;
-    let about = &about["result"]["value"];
-    let _ = socket.cdp(None, "Browser.close", json!({}));
-    Ok(Shot {
-        image,
-        title: about[0].as_str().unwrap_or_default().to_owned(),
-        url: about[1].as_str().unwrap_or(&page.url).to_owned(),
-        browser: PathBuf::new(),
-        truncated,
-        slow: !quiet,
-    })
+/// A running browser and the connection that drives it; closed when dropped.
+struct Driver {
+    kind: Kind,
+    socket: Socket,
+    /// Dropped after `socket`, which asks it to close first.
+    _browser: Browser,
+}
+
+impl Drop for Driver {
+    fn drop(&mut self) {
+        // Asked, not awaited: the browser may hang up before it answers.
+        let method = if self.kind == Kind::Firefox { "browser.close" } else { "Browser.close" };
+        let message = json!({ "id": self.socket.next, "method": method, "params": {} });
+        let _ = self.socket.ws.send(Message::Text(message.to_string().into()));
+    }
 }
 
 /// A quiet first run: no welcome pages, update checks or default-browser prompts.
@@ -507,131 +476,282 @@ user_pref("app.update.disabledForTesting", true);
 user_pref("browser.tabs.warnOnClose", false);
 "#;
 
-fn take_firefox(page: &Page, path: &Path) -> Result<Shot, Failure> {
-    let profile = new_profile()?;
-    let mut prefs = FIREFOX_PREFS.to_owned();
-    if page.theme != Theme::System {
-        // 0 dark, 1 light: what pages see as prefers-color-scheme.
-        let value = if page.theme == Theme::Dark { 0 } else { 1 };
-        prefs.push_str(&format!("user_pref(\"layout.css.prefers-color-scheme.content-override\", {value});\n"));
+impl Driver {
+    fn open(path: &Path, viewport: (u32, u32), theme: Theme) -> Result<Self, Failure> {
+        match kind_of(path) {
+            Kind::Chromium => Self::open_chromium(path, viewport),
+            Kind::Firefox => Self::open_firefox(path, viewport, theme),
+        }
     }
-    std::fs::write(profile.join("user.js"), prefs).map_err(|e| Failure::io(format!("{}: {e}", profile.display())))?;
-    let mut child = Command::new(path)
-        .args(["--headless", "--no-remote", "--profile"])
-        .arg(&profile)
-        .args(["--remote-debugging-port", "0"])
-        .arg(format!("--window-size={},{}", page.viewport.0, page.viewport.1))
-        .arg("about:blank")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| not_started(path, e))?;
-    // Firefox says where it listens on stderr: "WebDriver BiDi listening on ws://127.0.0.1:PORT".
-    let stderr = child.stderr.take();
-    let _browser = Browser { child, profile };
-    let (tx, rx) = std::sync::mpsc::channel();
-    if let Some(stderr) = stderr {
-        std::thread::spawn(move || {
-            // Read to the end, so the browser never blocks on a full pipe.
-            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-                if let Some(at) = line.find("WebDriver BiDi listening on ") {
-                    let _ = tx.send(line[at + "WebDriver BiDi listening on ".len()..].trim().to_owned());
+
+    fn open_chromium(path: &Path, viewport: (u32, u32)) -> Result<Self, Failure> {
+        let profile = new_profile()?;
+        let child = Command::new(path)
+            .arg("--headless=new")
+            .arg("--remote-debugging-port=0")
+            .arg(format!("--user-data-dir={}", profile.display()))
+            .arg(format!("--window-size={},{}", viewport.0, viewport.1))
+            .args([
+                "--no-first-run",
+                "--no-default-browser-check",
+                "--disable-extensions",
+                "--disable-sync",
+                "--disable-background-networking",
+                "--hide-scrollbars",
+                "--mute-audio",
+                "about:blank",
+            ])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| not_started(path, e))?;
+        let browser = Browser { child, profile: profile.clone() };
+        // The browser writes the port it picked, and its endpoint, to this file.
+        let file = profile.join("DevToolsActivePort");
+        let start = Instant::now();
+        let endpoint = loop {
+            if let Ok(text) = std::fs::read_to_string(&file) {
+                let mut lines = text.lines();
+                if let (Some(port), Some(endpoint)) = (lines.next(), lines.next()) {
+                    break format!("ws://127.0.0.1:{}{}", port.trim(), endpoint.trim());
                 }
             }
-        });
-    }
-    let endpoint = rx
-        .recv_timeout(Duration::from_secs(30))
-        .map_err(|_| failed(format!("{} started but did not open its WebDriver BiDi port", path.display())))?;
-    let mut socket = Socket::connect(&format!("{}/session", endpoint.trim_end_matches('/')))?;
-    socket.bidi("session.new", json!({ "capabilities": {} }))?;
-
-    let tree = socket.bidi("browsingContext.getTree", json!({}))?;
-    let context = tree["contexts"][0]["context"].clone();
-    if context.is_null() {
-        return Err(failed("browser: no page to load into"));
-    }
-    let (width, height) = page.viewport;
-    socket.bidi(
-        "browsingContext.setViewport",
-        json!({ "context": context, "viewport": { "width": width, "height": height }, "devicePixelRatio": page.scale }),
-    )?;
-    socket.bidi(
-        "session.subscribe",
-        json!({ "events": ["network.beforeRequestSent", "network.responseCompleted", "network.fetchError"] }),
-    )?;
-    socket
-        .bidi("browsingContext.navigate", json!({ "context": context, "url": page.url, "wait": "complete" }))
-        .map_err(|e| unreachable(page, e))?;
-
-    // Loaded; now the network quiet: no request open for half a second, or out of time.
-    let deadline = Instant::now() + LOAD_TIMEOUT;
-    let mut open: HashSet<String> = HashSet::new();
-    let mut last = Instant::now();
-    let track = |event: &Value, open: &mut HashSet<String>| {
-        let id = event["params"]["request"]["request"].as_str().unwrap_or_default().to_owned();
-        match event["method"].as_str() {
-            Some("network.beforeRequestSent") => open.insert(id),
-            Some("network.responseCompleted" | "network.fetchError") => open.remove(&id),
-            _ => return false,
+            if start.elapsed() > Duration::from_secs(20) {
+                return Err(failed(format!("{} started but did not open its DevTools port", path.display())));
+            }
+            std::thread::sleep(Duration::from_millis(50));
         };
-        true
-    };
-    for event in std::mem::take(&mut socket.events) {
-        track(&event, &mut open);
+        let socket = Socket::connect(&endpoint)?;
+        Ok(Self { kind: Kind::Chromium, socket, _browser: browser })
     }
-    let quiet = loop {
-        if open.is_empty() && last.elapsed() >= QUIET {
-            break true;
+
+    fn open_firefox(path: &Path, viewport: (u32, u32), theme: Theme) -> Result<Self, Failure> {
+        let profile = new_profile()?;
+        let mut prefs = FIREFOX_PREFS.to_owned();
+        if theme != Theme::System {
+            // 0 dark, 1 light: what pages see as prefers-color-scheme.
+            let value = if theme == Theme::Dark { 0 } else { 1 };
+            prefs.push_str(&format!("user_pref(\"layout.css.prefers-color-scheme.content-override\", {value});\n"));
         }
-        if Instant::now() >= deadline {
-            break false;
+        std::fs::write(profile.join("user.js"), prefs).map_err(|e| Failure::io(format!("{}: {e}", profile.display())))?;
+        let mut child = Command::new(path)
+            .args(["--headless", "--no-remote", "--profile"])
+            .arg(&profile)
+            .args(["--remote-debugging-port", "0"])
+            .arg(format!("--window-size={},{}", viewport.0, viewport.1))
+            .arg("about:blank")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| not_started(path, e))?;
+        // Firefox says where it listens on stderr: "WebDriver BiDi listening on ws://127.0.0.1:PORT".
+        let stderr = child.stderr.take();
+        let browser = Browser { child, profile };
+        let (tx, rx) = std::sync::mpsc::channel();
+        if let Some(stderr) = stderr {
+            std::thread::spawn(move || {
+                // Read to the end, so the browser never blocks on a full pipe.
+                for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                    if let Some(at) = line.find("WebDriver BiDi listening on ") {
+                        let _ = tx.send(line[at + "WebDriver BiDi listening on ".len()..].trim().to_owned());
+                    }
+                }
+            });
         }
-        if let Some(event) = socket.receive()? {
-            if track(&event, &mut open) {
-                last = Instant::now();
+        let endpoint = rx
+            .recv_timeout(Duration::from_secs(30))
+            .map_err(|_| failed(format!("{} started but did not open its WebDriver BiDi port", path.display())))?;
+        let mut socket = Socket::connect(&format!("{}/session", endpoint.trim_end_matches('/')))?;
+        socket.bidi("session.new", json!({ "capabilities": {} }))?;
+        socket.bidi(
+            "session.subscribe",
+            json!({ "events": ["network.beforeRequestSent", "network.responseCompleted", "network.fetchError"] }),
+        )?;
+        Ok(Self { kind: Kind::Firefox, socket, _browser: browser })
+    }
+
+    fn take(&mut self, page: &Page) -> Result<Shot, Failure> {
+        self.socket.events.clear();
+        match self.kind {
+            Kind::Chromium => {
+                let target = self.socket.cdp(None, "Target.createTarget", json!({ "url": "about:blank" }))?;
+                let shot = self.take_chromium(page, &target["targetId"]);
+                let _ = self.socket.cdp(None, "Target.closeTarget", json!({ "targetId": target["targetId"] }));
+                shot
+            }
+            Kind::Firefox => {
+                let tab = self.socket.bidi("browsingContext.create", json!({ "type": "tab" }))?;
+                let context = tab["context"].clone();
+                let shot = self.take_firefox(page, &context);
+                let _ = self.socket.bidi("browsingContext.close", json!({ "context": context }));
+                shot
             }
         }
-    };
-    socket.bidi("session.unsubscribe", json!({ "events": ["network"] })).ok();
-    std::thread::sleep(page.wait);
+    }
 
-    let mut evaluate = |expression: &str| -> Result<Value, Failure> {
-        let result = socket.bidi(
-            "script.evaluate",
-            json!({ "expression": expression, "target": { "context": context }, "awaitPromise": true }),
+    fn take_chromium(&mut self, page: &Page, target: &Value) -> Result<Shot, Failure> {
+        let socket = &mut self.socket;
+        let attached = socket.cdp(None, "Target.attachToTarget", json!({ "targetId": target, "flatten": true }))?;
+        let session = attached["sessionId"].as_str().ok_or_else(|| failed("browser: no page session"))?.to_owned();
+        let s = Some(session.as_str());
+        socket.cdp(s, "Page.enable", json!({}))?;
+        socket.cdp(s, "Page.setLifecycleEventsEnabled", json!({ "enabled": true }))?;
+        let (width, height) = page.viewport;
+        socket.cdp(
+            s,
+            "Emulation.setDeviceMetricsOverride",
+            json!({ "width": width, "height": height, "deviceScaleFactor": page.scale, "mobile": false }),
         )?;
-        if result["type"] == "exception" {
-            let text = result["exceptionDetails"]["text"].as_str().unwrap_or("script error");
-            return Err(failed(format!("browser script: {text}")));
+        if page.theme != Theme::System {
+            let scheme = if page.theme == Theme::Dark { "dark" } else { "light" };
+            socket.cdp(
+                s,
+                "Emulation.setEmulatedMedia",
+                json!({ "features": [{ "name": "prefers-color-scheme", "value": scheme }] }),
+            )?;
         }
-        Ok(result["result"].clone())
-    };
-    evaluate(HIDE_SCROLLBARS)?;
-    let content = if page.full {
-        evaluate(SCROLL_THROUGH)?;
-        evaluate(PAGE_HEIGHT)?["value"].as_f64().unwrap_or(height as f64)
-    } else {
-        height as f64
-    };
-    let about = evaluate("[document.title, location.href]")?;
-    let text = |i: usize| about["value"][i]["value"].as_str().map(str::to_owned);
-    let (title, url) = (text(0).unwrap_or_default(), text(1).unwrap_or_else(|| page.url.clone()));
 
-    let (clip, truncated) = clip_height(page, content);
-    let shot = socket.bidi(
-        "browsingContext.captureScreenshot",
-        json!({
-            "context": context,
-            "origin": if page.full { "document" } else { "viewport" },
-            "format": { "type": "image/png" },
-            "clip": { "type": "box", "x": 0, "y": 0, "width": width, "height": clip },
-        }),
-    )?;
-    let image = decode(&shot["data"])?;
-    let _ = socket.bidi("browser.close", json!({}));
-    Ok(Shot { image, title, url, browser: PathBuf::new(), truncated, slow: !quiet })
+        let navigation = socket.cdp(s, "Page.navigate", json!({ "url": page.url })).map_err(|e| unreachable(page, e))?;
+        if let Some(error) = navigation["errorText"].as_str().filter(|e| !e.is_empty()) {
+            return Err(unreachable(page, failed(error.to_owned())));
+        }
+        // Loaded and the network quiet (no requests for half a second), or out of time.
+        let loader = navigation["loaderId"].clone();
+        let deadline = Instant::now() + LOAD_TIMEOUT;
+        let quiet = loop {
+            if let Some(i) = socket.events.iter().position(|e| {
+                e["sessionId"].as_str() == s
+                    && e["method"] == "Page.lifecycleEvent"
+                    && e["params"]["name"] == "networkIdle"
+                    && (loader.is_null() || e["params"]["loaderId"] == loader)
+            }) {
+                socket.events.drain(..=i);
+                break true;
+            }
+            if Instant::now() >= deadline {
+                break false;
+            }
+            if let Some(event) = socket.receive()? {
+                socket.events.push(event);
+            }
+        };
+        std::thread::sleep(page.wait);
+
+        let evaluate = |socket: &mut Socket, expression: &str| {
+            socket.cdp(s, "Runtime.evaluate", json!({ "expression": expression, "awaitPromise": true, "returnByValue": true }))
+        };
+        let content = if page.full {
+            evaluate(socket, SCROLL_THROUGH)?;
+            let metrics = socket.cdp(s, "Page.getLayoutMetrics", json!({}))?;
+            metrics["cssContentSize"]["height"].as_f64().unwrap_or(height as f64)
+        } else {
+            height as f64
+        };
+        let (clip, truncated) = clip_height(page, content);
+        let shot = socket.cdp(
+            s,
+            "Page.captureScreenshot",
+            json!({
+                "format": "png",
+                "captureBeyondViewport": page.full,
+                "clip": { "x": 0, "y": 0, "width": width, "height": clip, "scale": 1 },
+            }),
+        )?;
+        let image = decode(&shot["data"])?;
+        let about = evaluate(socket, "[document.title, location.href]")?;
+        let about = &about["result"]["value"];
+        Ok(Shot {
+            image,
+            title: about[0].as_str().unwrap_or_default().to_owned(),
+            url: about[1].as_str().unwrap_or(&page.url).to_owned(),
+            browser: PathBuf::new(),
+            truncated,
+            slow: !quiet,
+        })
+    }
+
+    fn take_firefox(&mut self, page: &Page, context: &Value) -> Result<Shot, Failure> {
+        let socket = &mut self.socket;
+        let (width, height) = page.viewport;
+        socket.bidi(
+            "browsingContext.setViewport",
+            json!({ "context": context, "viewport": { "width": width, "height": height }, "devicePixelRatio": page.scale }),
+        )?;
+        socket
+            .bidi("browsingContext.navigate", json!({ "context": context, "url": page.url, "wait": "complete" }))
+            .map_err(|e| unreachable(page, e))?;
+
+        // Loaded; now the network quiet: no request of this tab open for half a second, or out of time.
+        let deadline = Instant::now() + LOAD_TIMEOUT;
+        let mut open: HashSet<String> = HashSet::new();
+        let mut last = Instant::now();
+        let track = |event: &Value, open: &mut HashSet<String>| {
+            if event["params"]["context"] != *context {
+                return false;
+            }
+            let id = event["params"]["request"]["request"].as_str().unwrap_or_default().to_owned();
+            match event["method"].as_str() {
+                Some("network.beforeRequestSent") => open.insert(id),
+                Some("network.responseCompleted" | "network.fetchError") => open.remove(&id),
+                _ => return false,
+            };
+            true
+        };
+        for event in std::mem::take(&mut socket.events) {
+            track(&event, &mut open);
+        }
+        let quiet = loop {
+            if open.is_empty() && last.elapsed() >= QUIET {
+                break true;
+            }
+            if Instant::now() >= deadline {
+                break false;
+            }
+            if let Some(event) = socket.receive()? {
+                if track(&event, &mut open) {
+                    last = Instant::now();
+                }
+            }
+        };
+        std::thread::sleep(page.wait);
+
+        let mut evaluate = |expression: &str| -> Result<Value, Failure> {
+            let result = socket.bidi(
+                "script.evaluate",
+                json!({ "expression": expression, "target": { "context": context }, "awaitPromise": true }),
+            )?;
+            if result["type"] == "exception" {
+                let text = result["exceptionDetails"]["text"].as_str().unwrap_or("script error");
+                return Err(failed(format!("browser script: {text}")));
+            }
+            Ok(result["result"].clone())
+        };
+        evaluate(HIDE_SCROLLBARS)?;
+        let content = if page.full {
+            evaluate(SCROLL_THROUGH)?;
+            evaluate(PAGE_HEIGHT)?["value"].as_f64().unwrap_or(height as f64)
+        } else {
+            height as f64
+        };
+        let about = evaluate("[document.title, location.href]")?;
+        let text = |i: usize| about["value"][i]["value"].as_str().map(str::to_owned);
+        let (title, url) = (text(0).unwrap_or_default(), text(1).unwrap_or_else(|| page.url.clone()));
+
+        let (clip, truncated) = clip_height(page, content);
+        let shot = socket.bidi(
+            "browsingContext.captureScreenshot",
+            json!({
+                "context": context,
+                "origin": if page.full { "document" } else { "viewport" },
+                "format": { "type": "image/png" },
+                "clip": { "type": "box", "x": 0, "y": 0, "width": width, "height": clip },
+            }),
+        )?;
+        let image = decode(&shot["data"])?;
+        Ok(Shot { image, title, url, browser: PathBuf::new(), truncated, slow: !quiet })
+    }
 }
 
 #[cfg(test)]

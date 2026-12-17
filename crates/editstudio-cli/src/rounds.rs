@@ -200,18 +200,42 @@ pub struct Loaded {
 pub fn load(target: &str, sheet: &Sheet, web: &crate::web::Page) -> Result<Loaded, Failure> {
     if crate::web::is_url(target) {
         let page = web.at(target.trim());
-        let shot = crate::web::take(&page)?;
-        return Ok(Loaded {
-            context: Some(crate::web::context(&shot)),
-            pixel_ratio: Some(page.scale),
-            title: Some(shot.title.trim().to_owned()).filter(|t| !t.is_empty()),
-            capture: Some(crate::web::describe(&page, &shot)),
-            image: shot.image,
-            animation: None,
-        });
+        return Ok(from_shot(&page, crate::web::take(&page)?));
     }
     let (image, animation) = load_page_image(Path::new(target), sheet)?;
     Ok(Loaded { image, animation, context: None, pixel_ratio: None, title: None, capture: None })
+}
+
+fn from_shot(page: &crate::web::Page, shot: crate::web::Shot) -> Loaded {
+    Loaded {
+        context: Some(crate::web::context(page, &shot)),
+        pixel_ratio: Some(page.scale),
+        title: Some(shot.title.trim().to_owned()).filter(|t| !t.is_empty()),
+        capture: Some(crate::web::describe(page, &shot)),
+        image: shot.image,
+        animation: None,
+    }
+}
+
+/// Loads each `(target, how)` like `load`, in order; the web pages all in one
+/// browser start, a tab each, which is most of the time a page takes.
+pub fn load_many(targets: &[(String, crate::web::Page)], sheet: &Sheet) -> Vec<Result<Loaded, Failure>> {
+    let pages: Vec<crate::web::Page> = targets
+        .iter()
+        .filter(|(target, _)| crate::web::is_url(target))
+        .map(|(target, how)| how.at(target.trim()))
+        .collect();
+    let mut shots = crate::web::take_all(&pages).into_iter().zip(pages);
+    targets
+        .iter()
+        .map(|(target, how)| match crate::web::is_url(target) {
+            true => match shots.next() {
+                Some((shot, page)) => shot.map(|shot| from_shot(&page, shot)),
+                None => Err(Failure::new("page_failed", 3, "the page was not taken")),
+            },
+            false => load(target, sheet, how),
+        })
+        .collect()
 }
 
 /// `URL` or `ID=URL`: a web page in `new --page`, else `None`.
@@ -240,11 +264,11 @@ pub fn new(
     if specs.len() > MAX_PAGES {
         return Err(Failure::invalid(format!("at most {MAX_PAGES} pages")));
     }
-    let mut review = Review { title, ..Default::default() };
-    let mut captures = Vec::new();
+    // Ids first, then the images: web pages load a few at a time.
+    let mut planned: Vec<(String, String, Option<String>)> = Vec::new();
     for spec in specs {
-        let taken: Vec<String> = review.pages.iter().map(|p| p.id.clone()).collect();
-        let (id, target, title) = match url_spec(spec) {
+        let taken: Vec<String> = planned.iter().map(|p| p.0.clone()).collect();
+        let plan = match url_spec(spec) {
             Some((id, url)) => {
                 let id = id.map_or_else(|| id_from_url(url, &taken), str::to_owned);
                 if taken.contains(&id) {
@@ -257,7 +281,13 @@ pub fn new(
                 (id, path.to_string_lossy().into_owned(), title)
             }
         };
-        let loaded = load(&target, sheet, web)?;
+        planned.push(plan);
+    }
+    let targets: Vec<(String, crate::web::Page)> = planned.iter().map(|p| (p.1.clone(), web.clone())).collect();
+    let mut review = Review { title, ..Default::default() };
+    let mut captures = Vec::new();
+    for ((id, _, title), loaded) in planned.into_iter().zip(load_many(&targets, sheet)) {
+        let loaded = loaded?;
         let title = title.or(loaded.title).unwrap_or_else(|| id.clone());
         let mut page = new_page(loaded.image, id, title, loaded.animation);
         page.pixel_ratio = pixel_ratio.or(loaded.pixel_ratio).unwrap_or(1.0);
@@ -365,6 +395,27 @@ pub fn add(review: &mut Review, target: &str, loaded: Loaded, args: AddArgs) -> 
         out["capture"] = capture;
     }
     Ok(out)
+}
+
+/// The pages of `review` that came from a URL, with how to take each again;
+/// `ids` picks some (each must have come from a URL), else all of them.
+pub fn web_pages(review: &Review, ids: &[String], base: &crate::web::Page) -> Result<Vec<(String, crate::web::Page)>, Failure> {
+    let again = |p: &Page| crate::web::again(base, p.context.as_ref(), p.pixel_ratio);
+    if ids.is_empty() {
+        let pages: Vec<_> = review.pages.iter().filter_map(|p| Some((p.id.clone(), again(p)?))).collect();
+        if pages.is_empty() {
+            return Err(Failure::invalid("no page of this project came from a URL: recapture those with `add --replace`"));
+        }
+        return Ok(pages);
+    }
+    ids.iter()
+        .map(|id| {
+            let page = &review.pages[page_index(review, Some(id))?];
+            let web = again(page)
+                .ok_or_else(|| Failure::invalid(format!("page {id:?} did not come from a URL: recapture it with `add --replace`")))?;
+            Ok((id.clone(), web))
+        })
+        .collect()
 }
 
 pub fn remove(review: &mut Review, id: &str) -> Outcome {
