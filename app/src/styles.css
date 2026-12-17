@@ -529,7 +529,9 @@ kbd {
   cursor: default;
 }
 .canvas[data-tool="point"],
-.canvas[data-tool="box"] {
+.canvas[data-tool="box"],
+.canvas[data-tool="arrow"],
+.canvas[data-tool="draw"] {
   cursor: crosshair;
 }
 .canvas[data-panning="true"] {

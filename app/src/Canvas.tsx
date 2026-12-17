@@ -3,7 +3,7 @@ import type { ApiError, NewNote, Note, Page, Rect, Region, XY } from "./api";
 import { api, pageUrl } from "./api";
 import { t } from "./i18n";
 
-export type Tool = "region" | "point" | "box" | "move";
+export type Tool = "region" | "point" | "box" | "arrow" | "draw" | "move";
 
 type View = { scale: number; ox: number; oy: number };
 
@@ -21,6 +21,8 @@ type Mode =
   | { type: "pan"; sx: number; sy: number; ox: number; oy: number }
   | { type: "press"; at: XY; sx: number; sy: number; target: Rect | null }
   | { type: "box"; a: XY; b: XY }
+  | { type: "arrow"; a: XY; b: XY }
+  | { type: "draw"; points: XY[] }
   | { type: "drag"; from: Rect; start: XY; now: XY }
   | { type: "resize"; rect: Rect; handle: string; start: XY; now: XY };
 
@@ -93,6 +95,22 @@ function iou(a: Rect, b: Rect): number {
   return i / (a.w * a.h + b.w * b.h - i);
 }
 
+/** The box around a line's points. */
+function boundsOf(points: XY[]): Rect {
+  const xs = points.map((p) => p.x);
+  const ys = points.map((p) => p.y);
+  const x = Math.min(...xs);
+  const y = Math.min(...ys);
+  return { x, y, w: Math.max(...xs) - x + 1, h: Math.max(...ys) - y + 1 };
+}
+
+/** Where an arrow or a stroke note starts. */
+function lineStart(n: Note): XY | null {
+  if (n.kind === "arrow" && n.from) return n.from as XY;
+  if (n.kind === "stroke" && n.points?.length) return { x: n.points[0][0], y: n.points[0][1] };
+  return null;
+}
+
 /** Regions under a point, smallest first (the wheel steps outwards). */
 function levelsAt(regions: Region[], p: XY): Region[] {
   const out: Region[] = [];
@@ -123,6 +141,16 @@ export function Canvas(props: Props) {
   currentKey.current = pageKey;
   const asking = useRef(false);
   const wanted = useRef<{ key: string; id: string; at: XY } | null>(null);
+  const editor = useRef<HTMLTextAreaElement>(null);
+
+  // Coming back to the window while writing a comment: keep writing it, rather
+  // than have the next letters switch tools.
+  useEffect(() => {
+    if (!pending) return;
+    const back = () => requestAnimationFrame(() => editor.current?.focus());
+    window.addEventListener("focus", back);
+    return () => window.removeEventListener("focus", back);
+  }, [pending]);
 
   useLayoutEffect(() => {
     const el = host.current!;
@@ -174,6 +202,7 @@ export function Canvas(props: Props) {
   const sx = (x: number) => view.ox + x * view.scale;
   const sy = (y: number) => view.oy + y * view.scale;
   const inside = (p: XY) => p.x >= 0 && p.y >= 0 && p.x < page.size.w && p.y < page.size.h;
+  const clampIn = (p: XY): XY => ({ x: Math.max(0, Math.min(page.size.w - 1, p.x)), y: Math.max(0, Math.min(page.size.h - 1, p.y)) });
 
   const levels = useMemo(() => {
     if (!pointer || !inside(pointer)) return [];
@@ -217,8 +246,8 @@ export function Canvas(props: Props) {
   // Over a pin, the pin and its comment are what the person looks at.
   const picking = (tool === "region" || tool === "move") && mode.type === "idle" && !pending && !hoverPin;
 
-  function open(note: NewNote, anchor: XY, label: string) {
-    const above = note.kind === "rect" ? note.rect.y : undefined;
+  function open(note: NewNote, anchor: XY, label: string, above?: number) {
+    if (above === undefined && note.kind === "rect") above = note.rect.y;
     setPending({ note, anchor, label, above });
     setComment("");
   }
@@ -262,6 +291,8 @@ export function Canvas(props: Props) {
     }
     if (tool === "point") open({ kind: "point", at: p }, p, t("kind.point"));
     else if (tool === "box") setMode({ type: "box", a: p, b: p });
+    else if (tool === "arrow") setMode({ type: "arrow", a: p, b: p });
+    else if (tool === "draw") setMode({ type: "draw", points: [p] });
     // What is highlighted when the button goes down is what a click selects.
     else setMode({ type: "press", at: p, sx: e.clientX, sy: e.clientY, target: hovered?.rect ?? null });
   }
@@ -289,8 +320,16 @@ export function Canvas(props: Props) {
         if (Math.hypot(e.clientX - mode.sx, e.clientY - mode.sy) > DRAG_THRESHOLD) setMode({ type: "box", a: mode.at, b: p });
         break;
       case "box":
-        setMode({ ...mode, b: p });
+      case "arrow":
+        setMode({ ...mode, b: clampIn(p) });
         break;
+      case "draw": {
+        const q = clampIn(p);
+        const last = mode.points[mode.points.length - 1];
+        // About one point per 2 screen pixels: enough for the shape, not a flood.
+        if (Math.hypot(q.x - last.x, q.y - last.y) * view.scale >= 2) setMode({ ...mode, points: [...mode.points, q] });
+        break;
+      }
       case "drag":
       case "resize":
         setMode({ ...mode, now: p });
@@ -317,6 +356,15 @@ export function Canvas(props: Props) {
       // In Select region a loose box snaps to what it surrounds; Alt keeps it exact.
       if (tool === "region" && !e.altKey) r = (await props.snapRect(r)) ?? r;
       open({ kind: "rect", rect: r }, { x: r.x, y: r.y + r.h }, t("kind.region"));
+    } else if (m.type === "arrow") {
+      // Too short to be an arrow: a slip of the mouse.
+      if (Math.hypot(m.b.x - m.a.x, m.b.y - m.a.y) * view.scale < 12) return;
+      const r = boundsOf([m.a, m.b]);
+      open({ kind: "arrow", from: m.a, to: m.b }, { x: r.x, y: r.y + r.h }, t("kind.arrow"), r.y);
+    } else if (m.type === "draw") {
+      const r = boundsOf(m.points);
+      if (m.points.length < 2 || Math.max(r.w, r.h) * view.scale < 8) return;
+      open({ kind: "stroke", points: m.points }, { x: r.x, y: r.y + r.h }, t("kind.stroke"), r.y);
     } else if (m.type === "drag") {
       const dx = m.now.x - m.start.x;
       const dy = m.now.y - m.start.y;
@@ -352,8 +400,18 @@ export function Canvas(props: Props) {
 
   // Shapes in screen space.
   const R = (r: Rect) => ({ x: sx(r.x), y: sy(r.y), width: r.w * view.scale, height: r.h * view.scale });
-  const pinAt = (n: Note): XY | null =>
-    n.at ? { x: sx(n.at.x), y: sy(n.at.y) } : n.rect ? { x: sx(n.rect.x), y: sy(n.rect.y) } : null;
+  const pinAt = (n: Note): XY | null => {
+    const start = lineStart(n);
+    if (start) return { x: sx(start.x), y: sy(start.y) };
+    return n.at ? { x: sx(n.at.x), y: sy(n.at.y) } : n.rect ? { x: sx(n.rect.x), y: sy(n.rect.y) } : null;
+  };
+  // Lines in screen space, drawn the same for saved notes, the one being drawn, and the pending one.
+  const arrowLine = (key: string, a: XY, b: XY, strong: boolean) => (
+    <line key={key} x1={sx(a.x + 0.5)} y1={sy(a.y + 0.5)} x2={sx(b.x + 0.5)} y2={sy(b.y + 0.5)} stroke="var(--accent)" strokeWidth={strong ? 3 : 2} strokeLinecap="round" markerEnd="url(#arrowhead)" />
+  );
+  const strokeLine = (key: string, points: XY[], strong: boolean) => (
+    <polyline key={key} points={points.map((p) => `${sx(p.x + 0.5)},${sy(p.y + 0.5)}`).join(" ")} fill="none" stroke="var(--accent)" strokeWidth={strong ? 3 : 2} strokeLinecap="round" strokeLinejoin="round" />
+  );
 
   const live: Rect | null =
     mode.type === "box"
@@ -376,7 +434,14 @@ export function Canvas(props: Props) {
     : null;
 
   const selected = props.selectedId;
-  const hint = { region: "tool.regionHint", point: "tool.pointHint", box: "tool.boxHint", move: "tool.moveHint" } as const;
+  const hint = {
+    region: "tool.regionHint",
+    point: "tool.pointHint",
+    box: "tool.boxHint",
+    arrow: "tool.arrowHint",
+    draw: "tool.drawHint",
+    move: "tool.moveHint",
+  } as const;
 
   return (
     <div
@@ -400,10 +465,19 @@ export function Canvas(props: Props) {
 
       <div className="overlay">
         <svg>
+          <defs>
+            <marker id="arrowhead" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+              <path d="M0,0 L10,5 L0,10 z" fill="var(--accent)" />
+            </marker>
+          </defs>
           {page.notes.map((n) =>
-            n.kind === "move" && n.from && n.rect ? (
+            n.kind === "arrow" && n.from && n.to ? (
+              arrowLine(n.id, n.from as XY, n.to, n.id === selected)
+            ) : n.kind === "stroke" && n.points ? (
+              strokeLine(n.id, n.points.map(([x, y]) => ({ x, y })), n.id === selected)
+            ) : n.kind === "move" && n.from && n.rect ? (
               <g key={n.id}>
-                <rect {...R(n.from)} fill="none" stroke="var(--move)" strokeWidth={1.5} strokeDasharray="5 4" opacity={0.8} />
+                <rect {...R(n.from as Rect)} fill="none" stroke="var(--move)" strokeWidth={1.5} strokeDasharray="5 4" opacity={0.8} />
                 <rect {...R(n.rect)} fill={n.id === selected ? "var(--move-soft)" : "none"} stroke="var(--move)" strokeWidth={n.id === selected ? 2.5 : 1.5} />
               </g>
             ) : n.rect ? (
@@ -420,6 +494,10 @@ export function Canvas(props: Props) {
             <rect {...R(selRect)} fill="none" stroke="var(--move)" strokeWidth={1.5} />
           )}
           {pending && pending.note.kind === "rect" && <rect {...R(pending.note.rect)} fill="var(--accent-soft)" stroke="var(--accent)" strokeWidth={1.5} />}
+          {mode.type === "arrow" && arrowLine("live", mode.a, mode.b, true)}
+          {mode.type === "draw" && strokeLine("live", mode.points, true)}
+          {pending?.note.kind === "arrow" && arrowLine("pending", pending.note.from, pending.note.to, true)}
+          {pending?.note.kind === "stroke" && strokeLine("pending", pending.note.points, true)}
         </svg>
 
         {picking && hovered && (
@@ -503,6 +581,7 @@ export function Canvas(props: Props) {
             ) : (
               <>
                 <textarea
+                  ref={editor}
                   className="editor"
                   autoFocus
                   placeholder={t("notes.placeholder")}

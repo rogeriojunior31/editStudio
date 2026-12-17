@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { BoxSelect, Search as CommandIcon, Maximize, MousePointer2, Move, Redo2, Send, SquareDashedMousePointer, Undo2, CheckCircle2, FolderOpen } from "lucide-react";
+import { BoxSelect, MoveUpRight, PenLine, Search as CommandIcon, Maximize, MousePointer2, Move, Redo2, Send, SquareDashedMousePointer, Undo2, CheckCircle2, FolderOpen } from "lucide-react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { api, asError, type ApiError, type NewNote, type Project, type Rect, type Smart, type XY } from "./api";
@@ -26,6 +26,8 @@ const TOOLS: { id: Tool; icon: typeof MousePointer2; label: Key; key: string }[]
   { id: "region", icon: SquareDashedMousePointer, label: "tool.region", key: "V" },
   { id: "point", icon: MousePointer2, label: "tool.point", key: "P" },
   { id: "box", icon: BoxSelect, label: "tool.box", key: "B" },
+  { id: "arrow", icon: MoveUpRight, label: "tool.arrow", key: "A" },
+  { id: "draw", icon: PenLine, label: "tool.draw", key: "D" },
   { id: "move", icon: Move, label: "tool.move", key: "M" },
 ];
 

@@ -6,10 +6,16 @@ export type XY = { x: number; y: number };
 export type Note = {
   n: number;
   id: string;
-  kind: "point" | "region" | "page" | "move";
+  kind: "point" | "region" | "page" | "move" | "arrow" | "stroke";
   at?: XY;
+  /** The marked area; for arrows and strokes, the box around the line. */
   rect?: Rect;
-  from?: Rect;
+  /** Where a moved block came from, or where an arrow starts. */
+  from?: Rect | XY;
+  /** Where an arrow points. */
+  to?: XY;
+  /** A stroke's line, [x, y] pairs. */
+  points?: [number, number][];
   comment?: string;
   label?: string;
   parent?: { state: "child" | "unconfirmed"; n: number | null };
@@ -61,6 +67,8 @@ export type NewNote =
   | { kind: "point"; at: XY }
   | { kind: "rect"; rect: Rect }
   | { kind: "region"; at: XY; level: number }
+  | { kind: "arrow"; from: XY; to: XY }
+  | { kind: "stroke"; points: XY[] }
   | { kind: "page" }
   | { kind: "review" };
 

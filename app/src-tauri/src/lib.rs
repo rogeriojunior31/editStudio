@@ -256,6 +256,8 @@ enum NewNote {
     Point { at: XY },
     Rect { rect: Box4 },
     Region { at: XY, level: usize },
+    Arrow { from: XY, to: XY },
+    Stroke { points: Vec<XY> },
     Page,
     Review,
 }
@@ -272,6 +274,8 @@ fn add_note(state: State<AppState>, page: Option<String>, note: NewNote, comment
             NewNote::Point { at } => Some(Spot::Point(Point::new(at.x, at.y))),
             NewNote::Rect { rect } => Some(Spot::Rect(rect.rect())),
             NewNote::Region { at, level } => Some(Spot::RegionAt(Point::new(at.x, at.y), *level)),
+            NewNote::Arrow { from, to } => Some(Spot::Arrow(Point::new(from.x, from.y), Point::new(to.x, to.y))),
+            NewNote::Stroke { points } => Some(Spot::Stroke(points.iter().map(|p| Point::new(p.x, p.y)).collect())),
             NewNote::Page => Some(Spot::WholePage),
             NewNote::Review => None,
         };
