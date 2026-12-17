@@ -16,13 +16,20 @@ include = ["src/**", "build.rs", "tauri.conf.json", "capabilities/**", "gen/**",
 name = "editstudio_app"
 crate-type = ["rlib"]
 
+# The app serves its embedded frontend (src-tauri/frontend) unless built
+# without default features: `npm run dev:app` does, to load Vite's dev server.
+# On by default so a plain `cargo install editstudio-app` works.
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-editstudio-core = { path = "../../crates/editstudio-core", version = "0.1.0" }
-editstudio-cli = { package = "editstudio", path = "../../crates/editstudio-cli", version = "0.1.0" }
-editstudio-segment = { path = "../../crates/editstudio-segment", version = "0.1.0" }
+editstudio-core.workspace = true
+editstudio-cli.workspace = true
+editstudio-segment.workspace = true
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 serde = { version = "1", features = ["derive"] }

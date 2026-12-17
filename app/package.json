@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "dev:app": "tauri dev -- --no-default-features"
   },
   "dependencies": {
     "@fontsource-variable/inter": "^5.2.5",
