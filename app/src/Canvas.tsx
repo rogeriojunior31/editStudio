@@ -214,7 +214,8 @@ export function Canvas(props: Props) {
   }, []);
   useEffect(() => setSmart(null), [page.id, page.look]);
   const hovered = levels.length ? levels[Math.min(level, levels.length - 1)] : null;
-  const picking = (tool === "region" || tool === "move") && mode.type === "idle" && !pending;
+  // Over a pin, the pin and its comment are what the person looks at.
+  const picking = (tool === "region" || tool === "move") && mode.type === "idle" && !pending && !hoverPin;
 
   function open(note: NewNote, anchor: XY, label: string) {
     const above = note.kind === "rect" ? note.rect.y : undefined;
