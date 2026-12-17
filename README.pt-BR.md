@@ -140,7 +140,17 @@ As coordenadas são pixels da imagem da página; páginas web também levam a UR
 
 ## Instalação
 
-Windows 10 ou 11, com [Rust](https://rustup.rs) e [Node.js](https://nodejs.org). A partir de um clone deste repositório:
+Windows 10 ou 11.
+
+**Por um release.** Baixe `editStudio-<versão>-windows-x64.zip` em [Releases](../../releases/latest), descompacte e rode:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File install.ps1
+```
+
+Ele coloca o `editstudio` e o app de revisão em `%LOCALAPPDATA%\Programs\editStudio`, adiciona essa pasta ao seu PATH, instala a skill do Claude Code e roda `editstudio doctor`. Os executáveis ainda não são assinados, então o Windows pode avisar antes de abrir; o arquivo `.sha256` ao lado do zip serve para conferir o download.
+
+**Pelo código-fonte**, com [Rust](https://rustup.rs) e [Node.js](https://nodejs.org), num clone deste repositório:
 
 ```powershell
 scripts\install.ps1
@@ -168,6 +178,7 @@ no celular e no desktop para eu marcar.
 | [`crates/editstudio-core`](crates/editstudio-core) | O motor, sem interface: detecção de regiões, notas, movimentos de layout, páginas, projetos, exportação do feedback, sprite sheets |
 | [`crates/editstudio-cli`](crates/editstudio-cli) | O comando `editstudio` que os agentes rodam, e a captura web via CDP e WebDriver BiDi |
 | [`crates/editstudio-segment`](crates/editstudio-segment) | Seleção inteligente: MobileSAM rodando localmente com ONNX Runtime (baixado no primeiro uso) |
+| [`crates/editstudio-ocr`](crates/editstudio-ocr) | O texto das áreas marcadas, lido pelo OCR offline do próprio Windows |
 | [`app`](app) | O app de revisão: Tauri 2, React e TypeScript |
 | [`skills/editstudio`](skills/editstudio) | A skill do agente que conduz as rodadas de revisão |
 
@@ -176,7 +187,10 @@ Vai construir outra interface de revisão? Siga [docs/UI-PROTOCOL.md](docs/UI-PR
 ```sh
 cargo test --workspace      # motor, CLI (os testes web rodam quando há um navegador) e backend do app
 cd app && npm run tauri dev
+scripts\package.ps1         # o zip do release, em dist\
 ```
+
+Enviar uma tag como `v0.2.0` (a versão do `Cargo.toml`) compila o zip no GitHub Actions e publica o release.
 
 ## Créditos
 

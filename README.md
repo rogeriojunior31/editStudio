@@ -140,7 +140,17 @@ Coordinates are pixels of the page image; web pages also carry their URL and the
 
 ## Install
 
-Windows 10 or 11, with [Rust](https://rustup.rs) and [Node.js](https://nodejs.org). From a clone of this repository:
+Windows 10 or 11.
+
+**From a release.** Download `editStudio-<version>-windows-x64.zip` from [Releases](../../releases/latest), unzip it and run:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File install.ps1
+```
+
+It puts `editstudio` and the review app in `%LOCALAPPDATA%\Programs\editStudio`, adds that folder to your PATH, installs the Claude Code skill and runs `editstudio doctor`. The executables are not signed yet, so Windows may warn before running them; the `.sha256` file beside the zip lets you check the download.
+
+**From source**, with [Rust](https://rustup.rs) and [Node.js](https://nodejs.org), in a clone of this repository:
 
 ```powershell
 scripts\install.ps1
@@ -168,6 +178,7 @@ on mobile and desktop so I can mark it up.
 | [`crates/editstudio-core`](crates/editstudio-core) | The engine, with no UI: region detection, notes, layout moves, pages, projects, feedback export, sprite sheets |
 | [`crates/editstudio-cli`](crates/editstudio-cli) | The `editstudio` command agents run, and web capture over CDP and WebDriver BiDi |
 | [`crates/editstudio-segment`](crates/editstudio-segment) | Smart select: MobileSAM run locally with ONNX Runtime (downloaded on first use) |
+| [`crates/editstudio-ocr`](crates/editstudio-ocr) | The text in marked areas, read with Windows' own offline OCR |
 | [`app`](app) | The review app: Tauri 2, React and TypeScript |
 | [`skills/editstudio`](skills/editstudio) | The agent skill that runs review rounds |
 
@@ -176,7 +187,10 @@ Building another review UI? Follow [docs/UI-PROTOCOL.md](docs/UI-PROTOCOL.md).
 ```sh
 cargo test --workspace      # engine, CLI (web tests run when a browser is installed) and app backend
 cd app && npm run tauri dev
+scripts\package.ps1         # the release zip, in dist\
 ```
+
+Pushing a tag such as `v0.2.0` (the version in `Cargo.toml`) builds the zip on GitHub Actions and publishes the release.
 
 ## Credits
 
