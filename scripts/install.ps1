@@ -7,6 +7,9 @@ $ErrorActionPreference = "Stop"
 $repo = Split-Path -Parent $PSScriptRoot
 
 Write-Host "Building the editstudio command..."
+# Before 0.1.0 the package was called editstudio-cli; Cargo will not let a
+# second package install the same `editstudio` binary.
+if (cargo install --list | Select-String -Pattern '^editstudio-cli ' -Quiet) { cargo uninstall --quiet editstudio-cli }
 cargo install --quiet --locked --path "$repo\crates\editstudio-cli"
 if ($LASTEXITCODE) { throw "cargo install failed" }
 
@@ -27,9 +30,8 @@ try {
     throw "Could not replace $app. Close any open editStudio window and run this again."
 }
 
-$skill = "$env:USERPROFILE\.claude\skills\editstudio"
-New-Item -ItemType Directory -Force $skill | Out-Null
-Copy-Item "$repo\skills\editstudio\*" $skill -Recurse -Force
+# The agent skill (Cargo's bin folder is on PATH already).
+& "$bin\editstudio.exe" setup --no-path | Out-Null
 
 Write-Host "Installed. Checking the setup:"
 & "$bin\editstudio.exe" doctor --pretty
