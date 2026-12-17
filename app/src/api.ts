@@ -23,6 +23,8 @@ export type Note = {
 
 export type Region = { rect: Rect; label: string };
 
+export type Clip = { name: string; frames: Rect[]; delaysMs: number[] };
+
 export type Page = {
   id: string;
   title: string;
@@ -32,6 +34,8 @@ export type Page = {
   regions: Region[];
   hasFeedback: boolean;
   look: string;
+  /** Sprite sheet or GIF: where each frame is, clip by clip. */
+  animation: { clips: Clip[] } | null;
   /** The screenshot of the round before, with the notes made on it. */
   previous: { size: { w: number; h: number }; notes: Note[]; createdAt: string } | null;
 };

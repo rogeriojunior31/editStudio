@@ -954,3 +954,68 @@ kbd {
   color: var(--text-2);
   border: 1px solid var(--line);
 }
+
+/* Sprite sheets and GIFs: one frame at a time. */
+.player-bar {
+  position: absolute;
+  left: 50%;
+  bottom: 52px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px;
+  border-radius: 8px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow);
+  z-index: 2;
+  font-size: 12px;
+}
+.segmented {
+  display: flex;
+  gap: 2px;
+}
+.segmented button {
+  padding: 4px 10px;
+  border-radius: 5px;
+  color: var(--text-2);
+}
+.segmented button:hover,
+.player-bar .icon:hover {
+  color: var(--text);
+  background: var(--hover);
+}
+.segmented button[aria-checked="true"] {
+  color: var(--text);
+  background: var(--line-strong);
+}
+.player-bar select {
+  max-width: 200px;
+  padding: 4px 6px;
+  border-radius: 5px;
+  background: var(--raised);
+  color: var(--text);
+  border: 1px solid var(--line);
+  font: inherit;
+}
+.player-bar .icon {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 5px;
+  color: var(--text-2);
+}
+.player-bar .icon.play {
+  color: var(--text);
+}
+.frame-count {
+  min-width: 84px;
+  padding: 0 6px;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+.stage img.frame {
+  box-shadow: none;
+}

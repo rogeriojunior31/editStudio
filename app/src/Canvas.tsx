@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { ApiError, NewNote, Note, Page, Rect, Region, XY } from "./api";
+import type { ApiError, Clip, NewNote, Note, Page, Rect, Region, XY } from "./api";
 import { api, pageUrl, previousUrl } from "./api";
 import { t } from "./i18n";
+import { Pause, Play, SkipBack, SkipForward } from "lucide-react";
 
 export type Tool = "region" | "point" | "box" | "arrow" | "draw" | "move";
 /** Comparing with the round before: off, the two side by side, or one over the other with a divider. */
@@ -61,7 +62,7 @@ function fromCorners(a: XY, b: XY): Rect {
   return { x, y, w: Math.abs(a.x - b.x), h: Math.abs(a.y - b.y) };
 }
 
-function clip(r: Rect, w: number, h: number): Rect {
+function clipRect(r: Rect, w: number, h: number): Rect {
   const x = Math.max(0, r.x);
   const y = Math.max(0, r.y);
   return { x, y, w: Math.max(0, Math.min(w, r.x + r.w) - x), h: Math.max(0, Math.min(h, r.y + r.h) - y) };
@@ -112,6 +113,26 @@ function boundsOf(points: XY[]): Rect {
   return { x, y, w: Math.max(...xs) - x + 1, h: Math.max(...ys) - y + 1 };
 }
 
+/** The area a note marks, to find the frame it is on. */
+function noteArea(n: Note): Rect | null {
+  if (n.kind === "point" && n.at) return { ...n.at, w: 1, h: 1 };
+  if (n.kind === "move" && n.from) return n.from as Rect;
+  return n.rect ?? null;
+}
+
+/** The frame an area is on: the one holding all of it, else the one under its centre (as feedback.rs does). */
+function frameOf(clips: Clip[], area: Rect): { clip: number; frame: number } | null {
+  const c = { x: area.x + Math.floor(area.w / 2), y: area.y + Math.floor(area.h / 2) };
+  let under: { clip: number; frame: number } | null = null;
+  for (let ci = 0; ci < clips.length; ci++)
+    for (let fi = 0; fi < clips[ci].frames.length; fi++) {
+      const f = clips[ci].frames[fi];
+      if (area.x >= f.x && area.y >= f.y && area.x + area.w <= f.x + f.w && area.y + area.h <= f.y + f.h) return { clip: ci, frame: fi };
+      if (!under && contains(f, c)) under = { clip: ci, frame: fi };
+    }
+  return under;
+}
+
 /** Where an arrow or a stroke note starts. */
 function lineStart(n: Note): XY | null {
   if (n.kind === "arrow" && n.from) return n.from as XY;
@@ -129,14 +150,32 @@ function levelsAt(regions: Region[], p: XY): Region[] {
 export function Canvas(props: Props) {
   const { page } = props;
   const previous = page.previous;
-  const compare: Compare = previous ? props.compare : "off";
+  const [player, setPlayer] = useState(false);
+  // The player shows one frame; comparing is for whole pages.
+  const compare: Compare = previous && !player ? props.compare : "off";
   const tool = props.tool;
   const [split, setSplit] = useState(0.5);
   // Side by side, the previous screenshot sits to the left of the current one.
   const beforeX = previous && compare === "side" ? -(previous.size.w + COMPARE_GAP) : 0;
   const host = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
-  const [view, setView] = useState<View>({ scale: 1, ox: 0, oy: 0 });
+  // Animated pages: the whole sheet, or one frame at a time.
+  const clips = page.animation?.clips ?? null;
+  const [clipIndex, setClipIndex] = useState(0);
+  const [frameIndex, setFrameIndex] = useState(0);
+  const [playing, setPlaying] = useState(false);
+  const clip = clips && player ? clips[Math.min(clipIndex, clips.length - 1)] : null;
+  const frame = clip ? clip.frames[Math.min(frameIndex, clip.frames.length - 1)] : null;
+  // The view is kept relative to the frame shown, so stepping frames keeps the sprite in place.
+  const [base, setBase] = useState<View>({ scale: 1, ox: 0, oy: 0 });
+  const shift = frame ? { x: frame.x, y: frame.y } : { x: 0, y: 0 };
+  const view: View = { scale: base.scale, ox: base.ox - shift.x * base.scale, oy: base.oy - shift.y * base.scale };
+  const setView = (next: View | ((v: View) => View)) =>
+    setBase((b) => {
+      const current = { scale: b.scale, ox: b.ox - shift.x * b.scale, oy: b.oy - shift.y * b.scale };
+      const v = typeof next === "function" ? next(current) : next;
+      return { scale: v.scale, ox: v.ox + shift.x * v.scale, oy: v.oy + shift.y * v.scale };
+    });
   const [pointer, setPointer] = useState<XY | null>(null);
   const [level, setLevel] = useState(0);
   const [mode, setMode] = useState<Mode>({ type: "idle" });
@@ -176,16 +215,60 @@ export function Canvas(props: Props) {
   const fit = useCallback(() => {
     if (!size.w) return;
     const pad = 40;
+    if (frame) {
+      // A frame is small: let pixel art grow up to 12x.
+      const scale = Math.min((size.w - pad * 2) / frame.w, (size.h - pad * 2 - 56) / frame.h, 12);
+      setView({ scale, ox: (size.w - frame.w * scale) / 2 - frame.x * scale, oy: (size.h - 56 - frame.h * scale) / 2 - frame.y * scale });
+      return;
+    }
     // Side by side fits both screenshots.
     const left = beforeX;
     const w = page.size.w - left;
     const h = Math.max(page.size.h, compare === "side" && previous ? previous.size.h : 0);
     const scale = Math.min((size.w - pad * 2) / w, (size.h - pad * 2) / h, 2);
     setView({ scale, ox: (size.w - w * scale) / 2 - left * scale, oy: Math.max(pad, (size.h - h * scale) / 2) });
-  }, [size.w, size.h, page.size.w, page.size.h, beforeX, compare, previous]);
+  }, [size.w, size.h, page.size.w, page.size.h, beforeX, compare, previous, frame?.w, frame?.h, player]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Fit on a new page, a new window size before any zoom, on request, or when the comparison changes.
-  useEffect(fit, [page.id, props.fitSignal, size.w > 0, compare]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Fit on a new page, a new window size before any zoom, on request, or when the view changes.
+  useEffect(fit, [page.id, props.fitSignal, size.w > 0, compare, player, clipIndex]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // A new page starts on its sheet.
+  useEffect(() => {
+    setPlayer(false);
+    setPlaying(false);
+    setClipIndex(0);
+    setFrameIndex(0);
+  }, [page.id]);
+
+  // Playback, with each frame's own delay.
+  useEffect(() => {
+    if (!playing || !clip || pending) return;
+    const timer = setTimeout(() => setFrameIndex((f) => (f + 1) % clip.frames.length), clip.delaysMs[frameIndex] ?? 100);
+    return () => clearTimeout(timer);
+  }, [playing, clip, frameIndex, pending]);
+
+  // J / K / L: previous frame, play or pause, next frame (as in video editors).
+  useEffect(() => {
+    if (!clips) return;
+    const key = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLInputElement || e.ctrlKey || e.metaKey || e.altKey) return;
+      const k = e.key.toLowerCase();
+      if (!["j", "k", "l"].includes(k)) return;
+      // The animation list keeps no keys: letters there would jump between animations.
+      if (e.target instanceof HTMLSelectElement) e.target.blur();
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      setPlayer(true);
+      const count = clips[Math.min(clipIndex, clips.length - 1)].frames.length;
+      if (k === "k") setPlaying((p) => !p);
+      else {
+        setPlaying(false);
+        setFrameIndex((f) => (f + (k === "l" ? 1 : count - 1)) % count);
+      }
+    };
+    window.addEventListener("keydown", key, true);
+    return () => window.removeEventListener("keydown", key, true);
+  }, [clips, clipIndex]);
 
   useEffect(() => {
     setPending(null);
@@ -224,11 +307,15 @@ export function Canvas(props: Props) {
 
   const levels = useMemo(() => {
     if (!pointer || !inside(pointer)) return [];
+    if (frame && !contains(frame, pointer)) return [];
     if (!props.smartReady) return levelsAt(page.regions, pointer);
     // Smart select on: show its latest answer while the pointer stays on that object;
     // between answers show nothing rather than the detector's guesses.
     if (!smart || smart.key !== pageKey) return [];
-    const objects = smart.rects.filter((r) => contains(r, pointer));
+    // In the player, only what fits in the frame shown.
+    const objects = smart.rects.filter(
+      (r) => contains(r, pointer) && (!frame || (r.x >= frame.x && r.y >= frame.y && r.x + r.w <= frame.x + frame.w && r.y + r.h <= frame.y + frame.h)),
+    );
     if (!objects.length || !contains(smart.rects[0], pointer)) return [];
     return objects.map((rect) => ({ rect, label: "" }));
   }, [pointer, page.regions, smart, pageKey, props.smartReady]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -260,6 +347,15 @@ export function Canvas(props: Props) {
       });
   }, []);
   useEffect(() => setSmart(null), [page.id, page.look]);
+  // In the player, the notes on the frame shown.
+  const visibleNotes =
+    frame && clips
+      ? page.notes.filter((n) => {
+          const area = noteArea(n);
+          const at = area && frameOf(clips, area);
+          return at && at.clip === clipIndex && at.frame === frameIndex;
+        })
+      : page.notes;
   const hovered = levels.length ? levels[Math.min(level, levels.length - 1)] : null;
   // Over a pin, the pin and its comment are what the person looks at.
   const picking = (tool === "region" || tool === "move") && compare !== "slider" && mode.type === "idle" && !pending && !hoverPin;
@@ -268,6 +364,9 @@ export function Canvas(props: Props) {
     if (above === undefined && note.kind === "rect") above = note.rect.y;
     setPending({ note, anchor, label, above });
     setComment("");
+    // Opened from a pointer press (Point tool), the press would then focus the
+    // canvas and take the caret away from the comment: focus it after.
+    setTimeout(() => editor.current?.focus(), 0);
   }
 
   async function submit(ownership?: "child" | "standalone") {
@@ -294,6 +393,7 @@ export function Canvas(props: Props) {
       return;
     }
     if (e.button !== 0) return;
+    setPlaying(false);
     const p = toImage(e.clientX, e.clientY);
     if (compare === "slider") {
       setSplit(Math.max(0, Math.min(1, p.x / page.size.w)));
@@ -377,7 +477,7 @@ export function Canvas(props: Props) {
       if (target) open({ kind: "rect", rect: target }, { x: target.x, y: target.y + target.h }, t("kind.region"));
       else open({ kind: "point", at: m.at }, m.at, t("kind.point"));
     } else if (m.type === "box") {
-      let r = clip(fromCorners(m.a, m.b), page.size.w, page.size.h);
+      let r = clipRect(fromCorners(m.a, m.b), page.size.w, page.size.h);
       if (r.w < 4 || r.h < 4) return;
       // In Select region a loose box snaps to what it surrounds; Alt keeps it exact.
       if (tool === "region" && !e.altKey) r = (await props.snapRect(r)) ?? r;
@@ -413,7 +513,7 @@ export function Canvas(props: Props) {
       const r = host.current!.getBoundingClientRect();
       const cx = e.clientX - r.left;
       const cy = e.clientY - r.top;
-      const scale = Math.min(8, Math.max(0.05, view.scale * Math.pow(1.0015, -e.deltaY)));
+      const scale = Math.min(frame ? 40 : 8, Math.max(0.05, view.scale * Math.pow(1.0015, -e.deltaY)));
       setView({ scale, ox: cx - ((cx - view.ox) / view.scale) * scale, oy: cy - ((cy - view.oy) / view.scale) * scale });
     } else if (picking && levels.length > 1 && !e.shiftKey) {
       setLevel((l) => Math.max(0, Math.min(levels.length - 1, Math.min(l, levels.length - 1) + (e.deltaY > 0 ? 1 : -1))));
@@ -441,7 +541,7 @@ export function Canvas(props: Props) {
 
   const live: Rect | null =
     mode.type === "box"
-      ? clip(fromCorners(mode.a, mode.b), page.size.w, page.size.h)
+      ? clipRect(fromCorners(mode.a, mode.b), page.size.w, page.size.h)
       : mode.type === "drag"
         ? { ...mode.from, x: mode.from.x + mode.now.x - mode.start.x, y: mode.from.y + mode.now.y - mode.start.y }
         : mode.type === "resize"
@@ -487,7 +587,19 @@ export function Canvas(props: Props) {
       onWheel={onWheel}
     >
       <div className="stage" style={{ transform: `translate(${view.ox}px, ${view.oy}px) scale(${view.scale})` }}>
-        <img src={pageUrl(page)} width={page.size.w} height={page.size.h} alt={page.title} draggable={false} />
+        <img
+          src={pageUrl(page)}
+          width={page.size.w}
+          height={page.size.h}
+          alt={page.title}
+          draggable={false}
+          className={frame ? "frame" : undefined}
+          style={{
+            // Enlarged pixels stay sharp.
+            imageRendering: view.scale >= 2 ? "pixelated" : undefined,
+            clipPath: frame ? `inset(${frame.y}px ${page.size.w - frame.x - frame.w}px ${page.size.h - frame.y - frame.h}px ${frame.x}px)` : undefined,
+          }}
+        />
         {previous && compare !== "off" && (
           <img
             className="before"
@@ -524,7 +636,7 @@ export function Canvas(props: Props) {
               <path d="M0,0 L10,5 L0,10 z" fill="var(--accent)" />
             </marker>
           </defs>
-          {page.notes.map((n) =>
+          {visibleNotes.map((n) =>
             n.kind === "arrow" && n.from && n.to ? (
               arrowLine(n.id, n.from as XY, n.to, n.id === selected)
             ) : n.kind === "stroke" && n.points ? (
@@ -586,7 +698,7 @@ export function Canvas(props: Props) {
             );
           })}
 
-        {page.notes.map((n) => {
+        {visibleNotes.map((n) => {
           const at = pinAt(n);
           if (!at) return null;
           return (
@@ -700,7 +812,52 @@ export function Canvas(props: Props) {
         )}
       </div>
 
-      {previous && (
+      {clips && (
+        <div className="player-bar" onPointerDown={(e) => e.stopPropagation()} onMouseDown={(e) => e.target instanceof HTMLSelectElement || e.preventDefault()}>
+          <div className="segmented" role="radiogroup" aria-label={t("player.view")}>
+            <button role="radio" aria-checked={!player} tabIndex={-1} onClick={() => { setPlayer(false); setPlaying(false); }}>
+              {t("player.sheet")}
+            </button>
+            <button role="radio" aria-checked={player} tabIndex={-1} onClick={() => setPlayer(true)}>
+              {t("player.player")}
+            </button>
+          </div>
+          {player && clip && (
+            <>
+              <select
+                value={clipIndex}
+                tabIndex={-1}
+                aria-label={t("player.clip")}
+                onChange={(e) => {
+                  setClipIndex(Number(e.target.value));
+                  setFrameIndex(0);
+                  e.target.blur();
+                }}
+              >
+                {clips.map((c, i) => (
+                  <option key={i} value={i}>
+                    {c.name} · {c.frames.length}
+                  </option>
+                ))}
+              </select>
+              <button className="icon" tabIndex={-1} title={`${t("player.previous")} (J)`} onClick={() => { setPlaying(false); setFrameIndex((f) => (f + clip.frames.length - 1) % clip.frames.length); }}>
+                <SkipBack size={14} />
+              </button>
+              <button className="icon play" tabIndex={-1} title={`${t(playing ? "player.pause" : "player.play")} (K)`} onClick={() => setPlaying((p) => !p)}>
+                {playing ? <Pause size={14} /> : <Play size={14} />}
+              </button>
+              <button className="icon" tabIndex={-1} title={`${t("player.next")} (L)`} onClick={() => { setPlaying(false); setFrameIndex((f) => (f + 1) % clip.frames.length); }}>
+                <SkipForward size={14} />
+              </button>
+              <span className="frame-count">
+                {t("player.frame")} {Math.min(frameIndex, clip.frames.length - 1) + 1} / {clip.frames.length}
+              </span>
+            </>
+          )}
+        </div>
+      )}
+
+      {previous && !player && (
         <div className="compare-bar" role="radiogroup" aria-label={t("compare.title")} title={t("compare.title")} onPointerDown={(e) => e.stopPropagation()}>
           {(["off", "side", "slider"] as const).map((c) => (
             <button key={c} role="radio" aria-checked={compare === c} tabIndex={-1} onClick={() => props.onCompare(c)}>
