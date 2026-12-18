@@ -8,7 +8,7 @@ use editstudio_core::project::{load_project, save_project, PROJECT_FILE};
 use editstudio_core::review::{valid_page_id, MAX_PAGES};
 use editstudio_core::session::{cancel_session, expire_session, read_session, start_session, submit_session, Session, SessionStatus};
 use editstudio_core::session::{heartbeat, read_waiter, waited_on};
-use editstudio_core::{detect_blocks, Page, PreviousPage, Review, MAX_PIXELS};
+use editstudio_core::{detect_blocks, Page, PreviousPage, Rect, Review, MAX_PIXELS};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -447,6 +447,10 @@ pub fn add(project: &Path, review: &mut Review, target: &str, loaded: Loaded, ar
             // Still an option, but a new one: the person picks again.
             page.choice = choice.or_else(|| old.choice.clone());
             page.option = option.or_else(|| old.option.clone()).filter(|_| page.choice.is_some());
+            // What the person hid stays hidden in the new screenshot.
+            for area in old.hidden.clone() {
+                page.hide(area);
+            }
             review.pages[i] = page;
             i
         }
@@ -531,6 +535,13 @@ pub fn move_page(review: &mut Review, id: &str, before: Option<&str>) -> Outcome
     };
     review.pages.insert(to, page);
     Ok(json!({ "page": id, "position": to + 1 }))
+}
+
+/// Pixelates an area of a page for good, to keep private data out of the review.
+pub fn hide(review: &mut Review, id: &str, area: Rect) -> Outcome {
+    let index = page_index(review, Some(id))?;
+    let hidden = review.pages[index].hide(area).ok_or_else(|| Failure::invalid("the area is not on the page"))?;
+    Ok(json!({ "page": id, "hidden": hidden }))
 }
 
 /// The longest page title kept.

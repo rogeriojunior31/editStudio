@@ -281,3 +281,30 @@ fn a_screenshot_the_person_brought_in_is_a_page_even_without_notes() {
     assert!(bundle.files.contains_key("pages/pasted/original.png"));
     assert_eq!(bundle.json["unchangedPages"], json!([{ "id": "settings", "title": "SETTINGS" }]));
 }
+
+#[test]
+fn hidden_areas_are_pixelated_for_good_and_the_agent_is_told() {
+    let mut home = page("home");
+    let before = home.image.clone();
+    // Clipped to the 160 x 120 page.
+    let area = home.hide(Rect::new(130, 90, 60, 60)).expect("on the page");
+    assert_eq!(area, Rect::new(130, 90, 30, 30));
+    assert!(home.hide(Rect::new(500, 500, 10, 10)).is_none(), "nothing to hide off the page");
+    // Blocks of one color inside, the rest untouched.
+    assert_eq!(home.image.get_pixel(130, 90), home.image.get_pixel(139, 99));
+    assert_ne!(home.image.get_pixel(130, 90), before.get_pixel(130, 90));
+    assert_eq!(home.image.get_pixel(129, 89), before.get_pixel(129, 89));
+
+    let dir = std::env::temp_dir().join(format!("editstudio-hidden-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    home.notes = vec![Note::point(Point::new(12, 34), "Fine")];
+    let review = Review { pages: vec![home.clone()], ..Default::default() };
+    editstudio_core::project::save_project(&review, &dir).unwrap();
+    let loaded = editstudio_core::project::load_project(&dir).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(loaded.pages[0].hidden, [area]);
+    assert_eq!(loaded.pages[0].image, home.image, "the pixelated screenshot is what is kept");
+
+    let bundle = export(&loaded);
+    assert_eq!(bundle.json["pages"][0]["hidden"], json!([{ "x": 130, "y": 90, "w": 30, "h": 30 }]));
+}

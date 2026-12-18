@@ -106,6 +106,7 @@ export const api = {
   editNote: (page: string | null, id: string, comment: string) => invoke<Edit>("edit_note", { page, id, comment }),
   removeNote: (page: string | null, id: string) => invoke<Edit>("remove_note", { page, id }),
   setPageRemoved: (page: string, removed: boolean) => invoke<Edit>("set_page_removed", { page, removed }),
+  hideArea: (page: string, rect: Rect) => invoke<Edit>("hide_area", { page, rect }),
   movePage: (page: string, before: string | null) => invoke<Edit>("move_page", { page, before }),
   renamePage: (page: string, title: string) => invoke<Edit>("rename_page", { page, title }),
   chooseOption: (page: string, chosen: boolean) => invoke<Edit>("choose_option", { page, chosen }),

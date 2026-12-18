@@ -27,7 +27,8 @@ use tauri::{Manager, State};
 const UNDO_DEPTH: usize = 100;
 
 /// What undo restores: every note and layout edit, which pages are in the
-/// review, their order and titles, and which options are picked; never images.
+/// review, their order and titles, and which options are picked. Images only
+/// as far as hidden areas go, from the screenshots kept in `Open::originals`.
 #[derive(Clone)]
 struct Snapshot {
     review_notes: Vec<String>,
@@ -39,6 +40,7 @@ struct Snapshot {
 struct PageSnapshot {
     id: String,
     title: String,
+    hidden: Vec<Rect>,
     notes: Vec<Note>,
     layout: Option<LayoutState>,
     removed: bool,
@@ -55,6 +57,7 @@ impl Snapshot {
                 .map(|p| PageSnapshot {
                     id: p.id.clone(),
                     title: p.title.clone(),
+                    hidden: p.hidden.clone(),
                     notes: p.notes.clone(),
                     layout: p.layout.clone(),
                     removed: p.removed,
@@ -64,11 +67,21 @@ impl Snapshot {
         }
     }
 
-    fn restore(&self, review: &mut Review) {
+    fn restore(&self, review: &mut Review, originals: &Originals) {
         review.notes = self.review_notes.clone();
         for saved in &self.pages {
             if let Some(page) = review.page_mut(&saved.id) {
                 page.title = saved.title.clone();
+                // Hidden areas come back off the screenshot as it was before any was hidden.
+                if page.hidden != saved.hidden {
+                    if let Some((_, original)) = originals.get(&saved.id).filter(|(at, _)| *at == page.created_at) {
+                        page.image = original.clone();
+                        page.hidden.clear();
+                        for area in &saved.hidden {
+                            page.hide(*area);
+                        }
+                    }
+                }
                 page.notes = saved.notes.clone();
                 page.layout = saved.layout.clone();
                 page.removed = saved.removed;
@@ -92,12 +105,17 @@ impl Snapshot {
     }
 }
 
+/// A page's screenshot from before anything was hidden in it this session, by
+/// page id, with the screenshot's `created_at` (a replaced page has another).
+type Originals = HashMap<String, (String, image::RgbaImage)>;
+
 #[derive(Default)]
 struct Open {
     dir: PathBuf,
     review: Review,
     undo: Vec<Snapshot>,
     redo: Vec<Snapshot>,
+    originals: Originals,
     /// Encoded page images by (page id, look) so unchanged pages are not re-encoded.
     images: HashMap<String, (u64, Vec<u8>)>,
 }
@@ -129,7 +147,7 @@ fn none_open() -> Value {
 /// layout edits.
 fn look(page: &Page) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    (&page.created_at, page.image.dimensions()).hash(&mut h);
+    (&page.created_at, page.image.dimensions(), &page.hidden).hash(&mut h);
     if let Some(l) = &page.layout {
         format!("{:?}", editstudio_core::layout::layout_movements(l)).hash(&mut h);
     }
@@ -214,7 +232,7 @@ fn edit(state: &AppState, change: impl Fn(&mut Review) -> Outcome) -> Reply {
     let result = match change(&mut open.review) {
         Ok(v) => v,
         Err(f) => {
-            before.restore(&mut open.review);
+            before.restore(&mut open.review, &open.originals);
             return Err(fail(f));
         }
     };
@@ -229,7 +247,7 @@ fn edit(state: &AppState, change: impl Fn(&mut Review) -> Outcome) -> Reply {
         }
         Ok(Saved::Rebased(result)) => Ok(json!({ "result": result, "project": view(open), "reloaded": true })),
         Err(e) => {
-            before.restore(&mut open.review);
+            before.restore(&mut open.review, &open.originals);
             Err(e)
         }
     }
@@ -467,6 +485,23 @@ fn set_page_removed(state: State<AppState>, page: String, removed: bool) -> Repl
     edit(&state, |r| editstudio_cli::rounds::set_removed(r, &page, removed))
 }
 
+/// Pixelates an area of a page: private data the agent should not see.
+#[tauri::command]
+fn hide_area(state: State<AppState>, page: String, rect: Box4) -> Reply {
+    {
+        let mut guard = state.open.lock().unwrap();
+        let open = guard.as_mut().ok_or_else(none_open)?;
+        // Keep the screenshot as it is now, so undo can bring it back.
+        if let Some(p) = open.review.pages.iter().find(|p| p.id == page) {
+            let kept = open.originals.get(&page).is_some_and(|(at, _)| *at == p.created_at);
+            if !kept {
+                open.originals.insert(page.clone(), (p.created_at.clone(), p.image.clone()));
+            }
+        }
+    }
+    edit(&state, |r| editstudio_cli::rounds::hide(r, &page, rect.rect()))
+}
+
 #[tauri::command]
 fn move_page(state: State<AppState>, page: String, before: Option<String>) -> Reply {
     edit(&state, |r| editstudio_cli::rounds::move_page(r, &page, before.as_deref()))
@@ -555,7 +590,7 @@ fn step(state: &AppState, back: bool) -> Reply {
     let Some(target) = from.pop() else { return Ok(json!({ "project": view(open) })) };
     let current = Snapshot::of(&open.review);
     to.push(current.clone());
-    target.restore(&mut open.review);
+    target.restore(&mut open.review, &open.originals);
     // Never replay an old snapshot over the agent's newer project.
     match save(open, None) {
         Ok(Saved::Plain) => Ok(json!({ "project": view(open) })),
@@ -564,7 +599,7 @@ fn step(state: &AppState, back: bool) -> Reply {
             let (from, to) = if back { (&mut open.undo, &mut open.redo) } else { (&mut open.redo, &mut open.undo) };
             to.pop();
             from.push(target);
-            current.restore(&mut open.review);
+            current.restore(&mut open.review, &open.originals);
             Err(e)
         }
     }
@@ -697,6 +732,7 @@ pub fn run() {
             set_page_removed,
             move_page,
             rename_page,
+            hide_area,
             choose_option,
             move_block,
             snap_rect,

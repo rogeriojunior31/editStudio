@@ -4,7 +4,7 @@ import { api, pageUrl, previousUrl } from "./api";
 import { t } from "./i18n";
 import { Pause, Play, SkipBack, SkipForward } from "lucide-react";
 
-export type Tool = "region" | "point" | "box" | "arrow" | "draw" | "move";
+export type Tool = "region" | "point" | "box" | "arrow" | "draw" | "hide" | "move";
 /** Comparing with the round before: off, the two side by side, or one over the other with a divider. */
 export type Compare = "off" | "side" | "slider";
 
@@ -50,6 +50,8 @@ type Props = {
   placeNote(id: string, note: NewNote, ownership?: "child" | "standalone"): Promise<ApiError | null>;
   moveBlock(from: Rect, to: Rect): Promise<ApiError | null>;
   snapRect(rect: Rect): Promise<Rect | null>;
+  /** Pixelate an area for good: private data the agent should not see. */
+  hideArea(rect: Rect): void;
   /** Smart select is on: only its answers are offered while hovering. */
   smartReady: boolean;
   /** Pixels at the top that a bar over the canvas covers (the choice bar): fitting leaves them free. */
@@ -579,7 +581,7 @@ export function Canvas(props: Props) {
       return;
     }
     if (tool === "point") open({ kind: "point", at: p }, p, t("kind.point"));
-    else if (tool === "box") setMode({ type: "box", a: p, b: p });
+    else if (tool === "box" || tool === "hide") setMode({ type: "box", a: p, b: p });
     else if (tool === "arrow") setMode({ type: "arrow", a: p, b: p });
     else if (tool === "draw") setMode({ type: "draw", points: [p] });
     // What is highlighted when the button goes down is what a click selects.
@@ -649,6 +651,7 @@ export function Canvas(props: Props) {
     } else if (m.type === "box") {
       let r = clipRect(fromCorners(m.a, m.b), page.size.w, page.size.h);
       if (r.w < 4 || r.h < 4) return;
+      if (tool === "hide") return props.hideArea(r);
       // In Select region a loose box snaps to what it surrounds; Alt keeps it exact.
       // Snapped only when it found something inside: the same box back is the person's own.
       const found = tool === "region" && !e.altKey ? await props.snapRect(r) : null;
@@ -768,6 +771,7 @@ export function Canvas(props: Props) {
     box: "tool.boxHint",
     arrow: "tool.arrowHint",
     draw: "tool.drawHint",
+    hide: "tool.hideHint",
     move: "tool.moveHint",
   } as const;
 
@@ -856,7 +860,13 @@ export function Canvas(props: Props) {
             <rect {...R(hovered.rect)} fill={tool === "move" ? "var(--move-soft)" : "var(--accent-soft)"} stroke={tool === "move" ? "var(--move)" : "var(--accent)"} strokeWidth={1.5} />
           )}
           {live && (
-            <rect {...R(live)} fill={tool === "move" ? "var(--move-soft)" : "var(--accent-soft)"} stroke={tool === "move" ? "var(--move)" : "var(--accent)"} strokeWidth={1.5} strokeDasharray={mode.type === "box" ? "4 3" : undefined} />
+            <rect
+              {...R(live)}
+              fill={tool === "move" ? "var(--move-soft)" : tool === "hide" ? "rgba(10, 11, 12, 0.55)" : "var(--accent-soft)"}
+              stroke={tool === "move" ? "var(--move)" : tool === "hide" ? "var(--text-2)" : "var(--accent)"}
+              strokeWidth={1.5}
+              strokeDasharray={mode.type === "box" ? "4 3" : undefined}
+            />
           )}
           {tool === "move" && selRect && !live && (
             <rect {...R(selRect)} fill="none" stroke="var(--move)" strokeWidth={1.5} />

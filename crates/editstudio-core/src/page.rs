@@ -57,6 +57,10 @@ pub struct Page {
     pub option: Option<String>,
     /// The person picked this page's option.
     pub chosen: bool,
+    /// Areas the person pixelated to keep private data (an email, a token)
+    /// out of the review. The screenshot itself is pixelated there; the agent
+    /// is told, so it does not take the blur for the design.
+    pub hidden: Vec<Rect>,
 }
 
 impl Page {
@@ -77,7 +81,20 @@ impl Page {
             choice: None,
             option: None,
             chosen: false,
+            hidden: Vec::new(),
         }
+    }
+
+    /// Pixelates `area` of the screenshot for good and remembers it in
+    /// `hidden`. Gives the part of `area` on the page, or `None` when none is.
+    pub fn hide(&mut self, area: Rect) -> Option<Rect> {
+        let area = area.intersect(&Rect::new(0, 0, self.image.width() as i32, self.image.height() as i32));
+        if area.is_empty() {
+            return None;
+        }
+        pixelate(&mut self.image, area);
+        self.hidden.push(area);
+        Some(area)
     }
 
     /// Which option of its choice this page shows: its option's name, or its own id.
@@ -220,5 +237,38 @@ impl Page {
         self.notes.retain(|n| n.id != id);
         normalize_note_parents(&mut self.notes, self.layout.as_ref());
         Ok(())
+    }
+}
+
+/// Replaces `area` (inside the image) with blocks of its average colors, coarse
+/// enough that text in it cannot be read back.
+pub fn pixelate(image: &mut RgbaImage, area: Rect) {
+    let block = (area.w.min(area.h) / 3).clamp(10, 32) as u32;
+    let (x0, y0, x1, y1) = (area.x as u32, area.y as u32, (area.x + area.w) as u32, (area.y + area.h) as u32);
+    let mut by = y0;
+    while by < y1 {
+        let mut bx = x0;
+        let ey = (by + block).min(y1);
+        while bx < x1 {
+            let ex = (bx + block).min(x1);
+            let mut sum = [0u64; 4];
+            for y in by..ey {
+                for x in bx..ex {
+                    let p = image.get_pixel(x, y).0;
+                    for c in 0..4 {
+                        sum[c] += p[c] as u64;
+                    }
+                }
+            }
+            let n = ((ex - bx) * (ey - by)) as u64;
+            let avg = image::Rgba(sum.map(|v| (v / n) as u8));
+            for y in by..ey {
+                for x in bx..ex {
+                    image.put_pixel(x, y, avg);
+                }
+            }
+            bx = ex;
+        }
+        by = ey;
     }
 }

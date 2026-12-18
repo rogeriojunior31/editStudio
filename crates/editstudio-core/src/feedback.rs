@@ -510,6 +510,9 @@ pub fn export_review_with(review: &Review, read: Option<ReadText>) -> Result<Fee
         if let Some(context) = &page.context {
             entry.insert("context".into(), context.clone());
         }
+        if !page.hidden.is_empty() {
+            entry.insert("hidden".into(), json!(page.hidden));
+        }
         if let Some(animation) = &page.animation {
             tag_frames(&mut items, animation);
             entry.insert("animation".into(), animation_json(animation));

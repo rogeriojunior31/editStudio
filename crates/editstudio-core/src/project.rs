@@ -125,6 +125,9 @@ struct PageFile {
     option: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     chosen: bool,
+    /// Areas pixelated to keep private data out; the image is pixelated there.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    hidden: Vec<Rect>,
 }
 
 /// The replaced screenshot's record; its image is `pages/<id>.previous.png`.
@@ -328,6 +331,7 @@ pub(crate) fn save_locked(review: &Review, dir: &Path) -> Result<u64, ProjectErr
             choice: page.choice.clone(),
             option: page.option.clone(),
             chosen: page.chosen,
+            hidden: page.hidden.clone(),
         });
     }
     let revision = review.revision + 1;
@@ -425,6 +429,7 @@ pub fn load_project(dir: &Path) -> Result<Review, ProjectError> {
             choice: p.choice,
             option: p.option,
             chosen: p.chosen,
+            hidden: p.hidden,
         });
     }
     check_review(&review)?;

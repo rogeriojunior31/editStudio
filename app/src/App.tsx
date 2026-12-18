@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { BoxSelect, ExternalLink, Globe, MoveUpRight, PenLine, Search as CommandIcon, Maximize, MousePointer2, Move, Redo2, Send, SquareDashedMousePointer, Undo2, CheckCircle2, FolderOpen } from "lucide-react";
+import { BoxSelect, EyeOff, ExternalLink, Globe, MoveUpRight, PenLine, Search as CommandIcon, Maximize, MousePointer2, Move, Redo2, Send, SquareDashedMousePointer, Undo2, CheckCircle2, FolderOpen } from "lucide-react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
@@ -32,6 +32,7 @@ const TOOLS: { id: Tool; icon: typeof MousePointer2; label: Key; key: string }[]
   { id: "box", icon: BoxSelect, label: "tool.box", key: "B" },
   { id: "arrow", icon: MoveUpRight, label: "tool.arrow", key: "A" },
   { id: "draw", icon: PenLine, label: "tool.draw", key: "D" },
+  { id: "hide", icon: EyeOff, label: "tool.hide", key: "H" },
   { id: "move", icon: Move, label: "tool.move", key: "M" },
 ];
 
@@ -497,6 +498,9 @@ export function App() {
         placeNote={placeNote}
         moveBlock={moveBlock}
         snapRect={snapRect}
+        hideArea={async (rect) => {
+          if (!(await run(api.hideArea(page.id, rect)))) flash(t("tool.hidden"));
+        }}
         smartReady={smart.state === "ready"}
         topInset={page.choice ? 56 : 0}
         onPointer={setPointer}

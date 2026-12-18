@@ -243,3 +243,30 @@ fn the_person_orders_and_renames_pages_and_undo_takes_it_back() {
     redo(app.state()).unwrap();
     assert_eq!(order(), ["home", "pricing", "about"]);
 }
+
+#[test]
+fn hiding_private_data_pixelates_the_screenshot_and_undo_brings_it_back() {
+    let dir = Dir::new("hide");
+    let path = project(&dir);
+    let app = app();
+    open_project(app.state(), path.clone()).unwrap();
+    let before = on_disk(&path).pages[0].image.clone();
+    let look_before = open_project(app.state(), path.clone()).unwrap()["pages"][0]["look"].clone();
+
+    let hidden = hide_area(app.state(), "home".into(), rect(0, 0, 160, 80)).unwrap();
+    assert_eq!(hidden["result"]["hidden"], json!({ "x": 0, "y": 0, "w": 160, "h": 80 }));
+    assert_ne!(hidden["project"]["pages"][0]["look"], look_before, "the window loads the new pixels");
+    let saved = on_disk(&path).pages.remove(0);
+    assert_eq!(saved.hidden, [Rect::new(0, 0, 160, 80)]);
+    assert!(saved.image != before, "pixelated on disk, where the agent reads it");
+
+    undo(app.state()).unwrap();
+    let undone = on_disk(&path).pages.remove(0);
+    assert!(undone.hidden.is_empty());
+    assert!(undone.image == before, "the screenshot as it was");
+    redo(app.state()).unwrap();
+    assert!(on_disk(&path).pages[0].image == saved.image, "hidden again");
+
+    let off = hide_area(app.state(), "home".into(), rect(500, 500, 10, 10)).unwrap_err();
+    assert_eq!(off["code"], "invalid_arguments");
+}
