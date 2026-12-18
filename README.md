@@ -157,7 +157,7 @@ It downloads the latest installer, checks its SHA-256 and installs it silently, 
 
 **Installer.** Download `editStudio-<version>-windows-x64-setup.exe` from [Releases](../../releases/latest) and run it. No admin rights needed. It installs the review app and the `editstudio` command for your user, puts the command on your PATH, installs the agent skill for Claude Code, Codex and Antigravity, adds the [MCP server](#other-agents-mcp) to the other agents you have installed and adds editStudio to the Start menu. Uninstall it from *Settings → Apps*, which undoes all of that. Then, in a new terminal: `editstudio doctor`.
 
-The executables are not signed yet, so Windows SmartScreen may warn before the first run (*More info → Run anyway*). The `.sha256` file beside each download lets you check it.
+The executables are not signed yet (see the [code signing policy](#code-signing-policy)), so Windows SmartScreen may warn before the first run (*More info → Run anyway*). The `.sha256` file beside each download lets you check it.
 
 **Scoop.**
 
@@ -254,6 +254,23 @@ scripts\package.ps1         # the installer and the portable zip, in dist\
 ```
 
 Pushing a tag such as `v0.2.0` (the version in `Cargo.toml`) builds the installer and the zip on GitHub Actions, publishes the release and, with a `CARGO_REGISTRY_TOKEN` secret, the crates. Commit the `bucket\editstudio.json` that `package.ps1` updates so Scoop sees the new version.
+
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+
+- **What is signed:** only the Windows release files (`editstudio.exe`, `editstudio-app.exe`, the installer and the portable zip's programs), built by this repository's [release workflow](.github/workflows/release.yml) from a tagged commit of this repository. Nothing built elsewhere is signed.
+- **Committers and reviewers:** the [maintainers](https://github.com/rogeriojunior31/editStudio/graphs/contributors) of this repository. Every change from someone else is reviewed by a maintainer before it is merged.
+- **Approvers:** the repository owner approves each signing request for a release.
+- **Accounts:** everyone with write access uses multi-factor authentication on GitHub.
+
+### Privacy
+
+editStudio sends nothing about you, your screenshots or your feedback anywhere: reviews stay on your computer, where your agent reads them. It connects to the network only to:
+
+- check [this repository's releases](https://github.com/rogeriojunior31/editStudio/releases) for a newer version (`editstudio update`, `doctor` and the review window; set `EDITSTUDIO_NO_UPDATE_CHECK=1` to turn it off), and download it when you ask it to update;
+- download the smart select model (about 45 MB) from [Hugging Face](https://huggingface.co/Acly/MobileSAM) the first time the review window opens;
+- load the web pages you or your agent ask it to capture (`capture --url`, `new`/`add` with a URL).
 
 ## Credits
 

@@ -157,7 +157,7 @@ Ela baixa o instalador mais recente, confere o SHA-256 e instala sem perguntas, 
 
 **Instalador.** Baixe `editStudio-<versão>-windows-x64-setup.exe` em [Releases](../../releases/latest) e execute. Não precisa de administrador. Ele instala o app de revisão e o comando `editstudio` para o seu usuário, coloca o comando no PATH, instala a skill do agente para Claude Code, Codex e Antigravity, adiciona o [servidor MCP](#outros-agentes-mcp) aos outros agentes que você tem instalados e adiciona o editStudio ao menu Iniciar. Para desinstalar, vá em *Configurações → Aplicativos*, o que desfaz tudo isso. Depois, num terminal novo: `editstudio doctor`.
 
-Os executáveis ainda não são assinados, então o SmartScreen do Windows pode avisar na primeira vez (*Mais informações → Executar assim mesmo*). O arquivo `.sha256` ao lado de cada download serve para conferir.
+Os executáveis ainda não são assinados (veja a [política de assinatura](#política-de-assinatura-de-código)), então o SmartScreen do Windows pode avisar na primeira vez (*Mais informações → Executar assim mesmo*). O arquivo `.sha256` ao lado de cada download serve para conferir.
 
 **Scoop.**
 
@@ -254,6 +254,23 @@ scripts\package.ps1         # o instalador e o zip portátil, em dist\
 ```
 
 Enviar uma tag como `v0.2.0` (a versão do `Cargo.toml`) compila o instalador e o zip no GitHub Actions, publica o release e, com um secret `CARGO_REGISTRY_TOKEN`, os crates. Faça commit do `bucket\editstudio.json` que o `package.ps1` atualiza para o Scoop ver a nova versão.
+
+## Política de assinatura de código
+
+Assinatura de código gratuita fornecida pela [SignPath.io](https://about.signpath.io), certificado da [SignPath Foundation](https://signpath.org).
+
+- **O que é assinado:** só os arquivos da release para Windows (`editstudio.exe`, `editstudio-app.exe`, o instalador e os programas do zip portátil), gerados pelo [workflow de release](.github/workflows/release.yml) deste repositório a partir de um commit com tag deste repositório. Nada gerado em outro lugar é assinado.
+- **Quem faz commits e revisa:** os [mantenedores](https://github.com/rogeriojunior31/editStudio/graphs/contributors) deste repositório. Toda mudança de outra pessoa é revisada por um mantenedor antes de entrar.
+- **Quem aprova:** o dono do repositório aprova cada pedido de assinatura de uma release.
+- **Contas:** todos com acesso de escrita usam autenticação em duas etapas no GitHub.
+
+### Privacidade
+
+O editStudio não envia nada sobre você, suas capturas ou seu feedback para lugar nenhum: as revisões ficam no seu computador, onde o seu agente as lê. Ele só se conecta à rede para:
+
+- consultar as [releases deste repositório](https://github.com/rogeriojunior31/editStudio/releases) em busca de versão nova (`editstudio update`, `doctor` e a janela de revisão; defina `EDITSTUDIO_NO_UPDATE_CHECK=1` para desligar), e baixá-la quando você pede para atualizar;
+- baixar o modelo da seleção inteligente (cerca de 45 MB) do [Hugging Face](https://huggingface.co/Acly/MobileSAM) na primeira vez que a janela de revisão abre;
+- carregar as páginas web que você ou o seu agente pedem para capturar (`capture --url`, `new`/`add` com uma URL).
 
 ## Créditos
 
