@@ -16,6 +16,8 @@ export type Note = {
   to?: XY;
   /** A stroke's line, [x, y] pairs. */
   points?: [number, number][];
+  /** The pen a stroke was drawn with (absent: the default). */
+  pen?: Pen;
   comment?: string;
   label?: string;
   parent?: { state: "child" | "unconfirmed"; n: number | null };
@@ -84,12 +86,14 @@ export type ApiError = {
   project?: Project;
 };
 
+export type Pen = { color: string; size: "thin" | "medium" | "thick" };
+
 export type NewNote =
   | { kind: "point"; at: XY }
   /** `picked`: the window found the region for the person (smart select's object, or a box snapped to its content). */
   | { kind: "rect"; rect: Rect; picked?: "object" | "snapped" }
   | { kind: "arrow"; from: XY; to: XY }
-  | { kind: "stroke"; points: XY[] }
+  | { kind: "stroke"; points: XY[]; pen?: Pen }
   | { kind: "page" }
   | { kind: "review" };
 

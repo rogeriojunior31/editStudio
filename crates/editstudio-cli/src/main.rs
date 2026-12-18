@@ -769,7 +769,7 @@ fn run_note(command: NoteCommand) -> (String, Outcome) {
             } else if let Some((from, to)) = arrow {
                 Some(notes::Spot::Arrow(from, to))
             } else if let Some(StrokeArg(points)) = stroke {
-                Some(notes::Spot::Stroke(points))
+                Some(notes::Spot::Stroke(points, None))
             } else if whole_page {
                 Some(notes::Spot::WholePage)
             } else {
@@ -792,7 +792,7 @@ fn run_note(command: NoteCommand) -> (String, Outcome) {
                 (Some(p), ..) => notes::Spot::Point(p),
                 (_, Some(r), ..) => notes::Spot::Rect(r),
                 (_, _, Some((from, to)), _) => notes::Spot::Arrow(from, to),
-                (_, _, _, Some(StrokeArg(points))) => notes::Spot::Stroke(points),
+                (_, _, _, Some(StrokeArg(points))) => notes::Spot::Stroke(points, None),
                 _ => unreachable!("clap requires one"),
             };
             let ownership = match (child, standalone) {

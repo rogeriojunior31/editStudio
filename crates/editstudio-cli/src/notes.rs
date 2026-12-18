@@ -26,8 +26,8 @@ pub enum Spot {
     WholePage,
     /// From the first point to the second.
     Arrow(Point, Point),
-    /// A freehand line through these points.
-    Stroke(Vec<Point>),
+    /// A freehand line through these points, drawn with this pen (None: the default).
+    Stroke(Vec<Point>, Option<editstudio_core::Pen>),
 }
 
 /// How the review window found a picked region.
@@ -132,12 +132,12 @@ fn place(page: &Page, spot: Spot) -> Result<(Shape, Target), Failure> {
             }
             (Shape::Arrow { from, to }, Target::manual())
         }
-        Spot::Stroke(points) => {
+        Spot::Stroke(points, pen) => {
             let points = simplify_stroke(&points, area);
             if points.len() < 2 {
                 return Err(Failure::invalid("a stroke needs at least two points on the page"));
             }
-            (Shape::Stroke { points }, Target::manual())
+            (Shape::Stroke { points, pen }, Target::manual())
         }
     })
 }
@@ -229,8 +229,11 @@ pub fn note_json(page: &Page, index: usize) -> Value {
             o.insert("from".into(), json!({ "x": from.x, "y": from.y }));
             o.insert("to".into(), json!({ "x": to.x, "y": to.y }));
         }
-        Shape::Stroke { points } => {
+        Shape::Stroke { points, pen } => {
             o.insert("points".into(), json!(points.iter().map(|p| [p.x, p.y]).collect::<Vec<_>>()));
+            if let Some(pen) = pen {
+                o.insert("pen".into(), json!({ "color": pen.color, "size": pen.size.name() }));
+            }
         }
     }
     if let (Shape::Arrow { .. } | Shape::Stroke { .. }, Some(bounds)) = (&note.shape, note.shape.bounds()) {
@@ -431,12 +434,16 @@ pub fn place_note(review: &mut Review, page: Option<&str>, id: &str, spot: Spot,
         (Shape::Point { .. }, Spot::Point(_))
             | (Shape::Rect { .. }, Spot::Rect(_) | Spot::Picked(..) | Spot::RegionAt(..))
             | (Shape::Arrow { .. }, Spot::Arrow(..))
-            | (Shape::Stroke { .. }, Spot::Stroke(_))
+            | (Shape::Stroke { .. }, Spot::Stroke(..))
     );
     if !same_kind {
         return Err(Failure::invalid("a note keeps its kind: a point stays a point, a box a box, an arrow an arrow, a line a line"));
     }
-    let (shape, target) = place(page, spot)?;
+    let (mut shape, target) = place(page, spot)?;
+    // A line moved without a pen keeps the one it was drawn with.
+    if let (Shape::Stroke { pen: new @ None, .. }, Shape::Stroke { pen: old, .. }) = (&mut shape, &note.shape) {
+        new.clone_from(old);
+    }
     let mut placed = Note { shape, target, ..note.clone() };
     own(&mut placed, page.layout.as_ref(), ownership)?;
     placed.updated_at = editstudio_core::note::timestamp();

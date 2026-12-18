@@ -21,7 +21,7 @@ pub use detect::{detect_blocks, detect_table_blocks, is_oversized_detection, Can
 pub use feedback::{export_review, FeedbackBundle};
 pub use geometry::{Handle, Point, Rect, RectF, Size};
 pub use layout::{LayoutChange, LayoutError, LayoutGroup, LayoutMovement, LayoutPiece, LayoutState};
-pub use note::{History, Note, ParentLink, ParentState, Shape, MAX_STROKE_POINTS};
+pub use note::{History, Note, ParentLink, ParentState, Pen, PenSize, Shape, MAX_STROKE_POINTS};
 pub use page::Page;
 pub use page::PreviousPage;
 pub use picker::CandidatePicker;

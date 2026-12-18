@@ -45,8 +45,53 @@ pub enum Shape {
     Global,
     /// From one spot to another ("this goes there").
     Arrow { from: Point, to: Point },
-    /// A freehand line: circling, crossing out, underlining.
-    Stroke { points: Vec<Point> },
+    /// A freehand line: circling, crossing out, underlining. `pen`: the
+    /// color and size the person drew with, when not the default.
+    Stroke {
+        points: Vec<Point>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pen: Option<Pen>,
+    },
+}
+
+/// The pen a freehand line was drawn with.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Pen {
+    /// `#rrggbb`.
+    pub color: String,
+    pub size: PenSize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PenSize {
+    Thin,
+    Medium,
+    Thick,
+}
+
+impl PenSize {
+    pub fn name(self) -> &'static str {
+        match self {
+            PenSize::Thin => "thin",
+            PenSize::Medium => "medium",
+            PenSize::Thick => "thick",
+        }
+    }
+}
+
+impl Pen {
+    /// A pen, if `color` is `#rrggbb` (any case; kept lowercase).
+    pub fn new(color: &str, size: PenSize) -> Option<Pen> {
+        let hex = color.strip_prefix('#')?;
+        (hex.len() == 6 && hex.chars().all(|c| c.is_ascii_hexdigit())).then(|| Pen { color: color.to_ascii_lowercase(), size })
+    }
+
+    /// The color as RGB.
+    pub fn rgb(&self) -> [u8; 3] {
+        let byte = |i: usize| u8::from_str_radix(self.color.get(1 + i * 2..3 + i * 2).unwrap_or("00"), 16).unwrap_or(0);
+        [byte(0), byte(1), byte(2)]
+    }
 }
 
 /// Most points a freehand line keeps.
@@ -60,7 +105,7 @@ impl Shape {
             Shape::Rect { rect } => vec![Point::new(rect.x, rect.y), Point::new(rect.right(), rect.bottom())],
             Shape::Global => vec![],
             Shape::Arrow { from, to } => vec![*from, *to],
-            Shape::Stroke { points } => points.clone(),
+            Shape::Stroke { points, .. } => points.clone(),
         }
     }
 
@@ -131,7 +176,7 @@ impl Note {
     }
 
     pub fn stroke(points: Vec<Point>, comment: impl Into<String>) -> Self {
-        Self::new(Shape::Stroke { points }, comment)
+        Self::new(Shape::Stroke { points, pen: None }, comment)
     }
 }
 

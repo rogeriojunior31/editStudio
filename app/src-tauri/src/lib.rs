@@ -337,6 +337,8 @@ enum NewNote {
     },
     Stroke {
         points: Vec<XY>,
+        #[serde(default)]
+        pen: Option<editstudio_core::Pen>,
     },
     Page,
     Review,
@@ -362,7 +364,11 @@ impl NewNote {
             },
             NewNote::Region { at, level } => Spot::RegionAt(Point::new(at.x, at.y), *level),
             NewNote::Arrow { from, to } => Spot::Arrow(Point::new(from.x, from.y), Point::new(to.x, to.y)),
-            NewNote::Stroke { points } => Spot::Stroke(points.iter().map(|p| Point::new(p.x, p.y)).collect()),
+            NewNote::Stroke { points, pen } => Spot::Stroke(
+                points.iter().map(|p| Point::new(p.x, p.y)).collect(),
+                // A color that is not #rrggbb draws with the default pen.
+                pen.as_ref().and_then(|p| editstudio_core::Pen::new(&p.color, p.size)),
+            ),
             NewNote::Page => Spot::WholePage,
             NewNote::Review => return None,
         })

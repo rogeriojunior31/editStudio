@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { ApiError, Clip, NewNote, Note, Page, Rect, Region, XY } from "./api";
+import type { ApiError, Clip, NewNote, Note, Page, Pen, Rect, Region, XY } from "./api";
 import { api, pageUrl, previousUrl } from "./api";
-import { t } from "./i18n";
+import { t, type Key } from "./i18n";
 import { Pause, Play, SkipBack, SkipForward } from "lucide-react";
 
 export type Tool = "region" | "point" | "box" | "arrow" | "draw" | "hide" | "move";
@@ -45,6 +45,11 @@ type Props = {
   onCompare(compare: Compare): void;
   selectedId: string | null;
   fitSignal: number;
+  /** Zoom in, out or to 100% (the size the zoom readout calls 100%), around the middle of the canvas. */
+  zoomSignal: { step: "in" | "out" | "actual"; n: number } | null;
+  /** What the draw tool draws with. */
+  pen: Pen;
+  onPen(pen: Pen): void;
   onSelect(id: string | null): void;
   addNote(note: NewNote, comment: string, ownership?: "child" | "standalone"): Promise<ApiError | null>;
   placeNote(id: string, note: NewNote, ownership?: "child" | "standalone"): Promise<ApiError | null>;
@@ -152,6 +157,17 @@ function frameOf(clips: Clip[], area: Rect): { clip: number; frame: number } | n
   return under;
 }
 
+/** The draw tool's pens: the colors, and each size's width on screen. */
+export const PEN_COLORS: { color: string; name: Key }[] = [
+  { color: "#e5484d", name: "pen.red" },
+  { color: "#ff9f0a", name: "pen.orange" },
+  { color: "#30d158", name: "pen.green" },
+  { color: "#0a84ff", name: "pen.blue" },
+  { color: "#7c6cff", name: "pen.purple" },
+  { color: "#ffffff", name: "pen.white" },
+];
+const PEN_WIDTH: Record<Pen["size"], number> = { thin: 1.5, medium: 3, thick: 6 };
+
 /** Where an arrow or a stroke note starts. */
 function lineStart(n: Note): XY | null {
   if (n.kind === "arrow" && n.from) return n.from as XY;
@@ -164,7 +180,7 @@ function asNewNote(n: Note): NewNote | null {
   if (n.kind === "point" && n.at) return { kind: "point", at: n.at };
   if (n.kind === "region" && n.rect) return { kind: "rect", rect: n.rect };
   if (n.kind === "arrow" && n.from && n.to) return { kind: "arrow", from: n.from as XY, to: n.to };
-  if (n.kind === "stroke" && n.points) return { kind: "stroke", points: n.points.map(([x, y]) => ({ x, y })) };
+  if (n.kind === "stroke" && n.points) return { kind: "stroke", points: n.points.map(([x, y]) => ({ x, y })), pen: n.pen };
   return null;
 }
 
@@ -186,7 +202,7 @@ function shifted(n: NewNote, dx: number, dy: number, area: Rect): NewNote {
   if (n.kind === "point") return { kind: "point", at: by(n.at) };
   if (n.kind === "rect") return { kind: "rect", rect: { ...n.rect, x: n.rect.x + dx, y: n.rect.y + dy } };
   if (n.kind === "arrow") return { kind: "arrow", from: by(n.from), to: by(n.to) };
-  if (n.kind === "stroke") return { kind: "stroke", points: n.points.map(by) };
+  if (n.kind === "stroke") return { kind: "stroke", points: n.points.map(by), pen: n.pen };
   return n;
 }
 
@@ -308,6 +324,18 @@ export function Canvas(props: Props) {
 
   // Fit on a new page or screenshot, on request, or when the view changes.
   useEffect(fit, [page.id, page.size.w, page.size.h, props.fitSignal, size.w > 0, compare, player, clipIndex, props.topInset]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    const z = props.zoomSignal;
+    if (!z || !size.w) return;
+    setView((v) => {
+      const target = z.step === "actual" ? 1 / page.pixelRatio : v.scale * (z.step === "in" ? 1.25 : 0.8);
+      const scale = Math.min(frame ? 40 : 8, Math.max(0.05, target));
+      const cx = size.w / 2;
+      const cy = size.h / 2;
+      return { scale, ox: cx - ((cx - v.ox) / v.scale) * scale, oy: cy - ((cy - v.oy) / v.scale) * scale };
+    });
+  }, [props.zoomSignal]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // A resized window refits the page, unless the person zoomed or panned since.
   useEffect(() => {
@@ -668,7 +696,7 @@ export function Canvas(props: Props) {
     } else if (m.type === "draw") {
       const r = boundsOf(m.points);
       if (m.points.length < 2 || Math.max(r.w, r.h) * view.scale < 8) return;
-      open({ kind: "stroke", points: m.points }, { x: r.x, y: r.y + r.h }, t("kind.stroke"), r.y);
+      open({ kind: "stroke", points: m.points, pen: props.pen }, { x: r.x, y: r.y + r.h }, t("kind.stroke"), r.y);
     } else if (m.type === "drag") {
       const dx = m.now.x - m.start.x;
       const dy = m.now.y - m.start.y;
@@ -716,8 +744,16 @@ export function Canvas(props: Props) {
   const arrowLine = (key: string, a: XY, b: XY, strong: boolean) => (
     <line key={key} x1={sx(a.x + 0.5)} y1={sy(a.y + 0.5)} x2={sx(b.x + 0.5)} y2={sy(b.y + 0.5)} stroke="var(--accent)" strokeWidth={strong ? 3 : 2} strokeLinecap="round" markerEnd="url(#arrowhead)" />
   );
-  const strokeLine = (key: string, points: XY[], strong: boolean) => (
-    <polyline key={key} points={points.map((p) => `${sx(p.x + 0.5)},${sy(p.y + 0.5)}`).join(" ")} fill="none" stroke="var(--accent)" strokeWidth={strong ? 3 : 2} strokeLinecap="round" strokeLinejoin="round" />
+  const strokeLine = (key: string, points: XY[], strong: boolean, pen?: Pen) => (
+    <polyline
+      key={key}
+      points={points.map((p) => `${sx(p.x + 0.5)},${sy(p.y + 0.5)}`).join(" ")}
+      fill="none"
+      stroke={pen?.color ?? "var(--accent)"}
+      strokeWidth={PEN_WIDTH[pen?.size ?? "medium"] + (strong ? 1 : 0)}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
   );
 
   const live: Rect | null =
@@ -848,7 +884,7 @@ export function Canvas(props: Props) {
             n.kind === "arrow" && n.from && n.to ? (
               arrowLine(n.id, n.from as XY, n.to, n.id === selected)
             ) : n.kind === "stroke" && n.points ? (
-              strokeLine(n.id, n.points.map(([x, y]) => ({ x, y })), n.id === selected)
+              strokeLine(n.id, n.points.map(([x, y]) => ({ x, y })), n.id === selected, n.pen)
             ) : n.kind === "move" && n.from && n.rect ? (
               <g key={n.id}>
                 <rect {...R(n.from as Rect)} fill="none" stroke="var(--move)" strokeWidth={1.5} strokeDasharray="5 4" opacity={0.8} />
@@ -884,14 +920,14 @@ export function Canvas(props: Props) {
             previous.notes.map((n) => {
               const shift = (p: XY): XY => ({ x: p.x + beforeX, y: p.y });
               if (n.kind === "arrow" && n.from && n.to) return <g key={`before-${n.id}`} className="before-note">{arrowLine(n.id, shift(n.from as XY), shift(n.to), false)}</g>;
-              if (n.kind === "stroke" && n.points) return <g key={`before-${n.id}`} className="before-note">{strokeLine(n.id, n.points.map(([x, y]) => shift({ x, y })), false)}</g>;
+              if (n.kind === "stroke" && n.points) return <g key={`before-${n.id}`} className="before-note">{strokeLine(n.id, n.points.map(([x, y]) => shift({ x, y })), false, n.pen)}</g>;
               const r = n.kind === "move" ? (n.from as Rect | undefined) : n.rect;
               return r ? <rect key={`before-${n.id}`} className="before-note" {...R({ ...r, x: r.x + beforeX })} fill="none" strokeWidth={1.5} strokeDasharray="4 3" /> : null;
             })}
           {mode.type === "arrow" && arrowLine("live", mode.a, mode.b, true)}
-          {mode.type === "draw" && strokeLine("live", mode.points, true)}
+          {mode.type === "draw" && strokeLine("live", mode.points, true, props.pen)}
           {pending?.note.kind === "arrow" && arrowLine("pending", pending.note.from, pending.note.to, true)}
-          {pending?.note.kind === "stroke" && strokeLine("pending", pending.note.points, true)}
+          {pending?.note.kind === "stroke" && strokeLine("pending", pending.note.points, true, pending.note.pen)}
         </svg>
 
         {picking && hovered && (
@@ -1106,7 +1142,31 @@ export function Canvas(props: Props) {
         </div>
       )}
 
-      {!pending && <div className="hint">{compare === "slider" ? t("compare.sliderHint") : sel ? t("notes.placeHint") : t(hint[tool])}</div>}
+      {!pending && tool === "draw" && !sel && compare !== "slider" ? (
+        // Its own clicks: the canvas under it would start a line.
+        <div className="hint pen-bar" role="toolbar" aria-label={t("pen.title")} onPointerDown={(e) => e.stopPropagation()} onMouseDown={(e) => e.stopPropagation()}>
+          {PEN_COLORS.map((c) => (
+            <button
+              key={c.color}
+              className="pen-swatch"
+              aria-pressed={props.pen.color === c.color}
+              title={t(c.name)}
+              style={{ background: c.color }}
+              onClick={() => props.onPen({ ...props.pen, color: c.color })}
+            />
+          ))}
+          <span className="pen-sep" />
+          {(["thin", "medium", "thick"] as const).map((size) => (
+            <button key={size} className="pen-size" aria-pressed={props.pen.size === size} title={t(`pen.${size}`)} onClick={() => props.onPen({ ...props.pen, size })}>
+              <span style={{ height: PEN_WIDTH[size], background: props.pen.color }} />
+            </button>
+          ))}
+          <span className="pen-sep" />
+          <span>{t(hint[tool])}</span>
+        </div>
+      ) : (
+        !pending && <div className="hint">{compare === "slider" ? t("compare.sliderHint") : sel ? t("notes.placeHint") : t(hint[tool])}</div>
+      )}
     </div>
   );
 }

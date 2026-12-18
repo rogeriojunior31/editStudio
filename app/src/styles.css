@@ -872,6 +872,53 @@ button.page-url:hover .page-url-open {
   pointer-events: none;
 }
 
+.pen-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  pointer-events: auto;
+}
+.pen-swatch {
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 50%;
+  cursor: pointer;
+}
+.pen-swatch[aria-pressed="true"] {
+  box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--text);
+}
+.pen-size {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 20px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  cursor: pointer;
+}
+.pen-size > span {
+  width: 100%;
+  border-radius: 3px;
+}
+.pen-size[aria-pressed="true"],
+.pen-size:hover {
+  background: var(--line);
+}
+.pen-swatch:focus-visible,
+.pen-size:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.pen-sep {
+  width: 1px;
+  height: 14px;
+  background: var(--line);
+}
+
 .toast {
   position: absolute;
   left: 50%;
@@ -903,6 +950,21 @@ button.page-url:hover .page-url-open {
 }
 .statusbar .num {
   color: var(--text-2);
+}
+.zoom-btn {
+  min-width: 40px;
+  height: 20px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  cursor: pointer;
+}
+.zoom-btn:hover {
+  background: var(--line);
+  color: var(--text);
 }
 .update-chip {
   display: inline-flex;

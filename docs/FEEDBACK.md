@@ -109,7 +109,7 @@ Every item has `n`, the number the reviewer saw on screen, and `kind`.
 | `point` | `at {x, y}` | A specific spot. |
 | `region` | `rect {x, y, w, h}` | An area. |
 | `arrow` | `from {x, y}`, `to {x, y}`, `rect` | "This goes there": what is at `from` belongs at, or relates to, `to`. The comment says which. |
-| `stroke` | `points [[x, y], ...]`, `rect` | A freehand line: a circle around something, a cross-out, an underline. Its shape is the gesture; `rect` is the box around it. |
+| `stroke` | `points [[x, y], ...]`, `rect`, `pen` | A freehand line: a circle around something, a cross-out, an underline. Its shape is the gesture; `rect` is the box around it. `pen` (`{color: "#rrggbb", size: "thin" \| "medium" \| "thick"}`) is the pen the reviewer chose, absent for the default; the annotated image draws the line with it. A color can carry a meaning the reviewer gives in a comment ("red: remove, green: keep"); otherwise it is only how they drew. |
 | `move` | `from`, `to`, optional `scale {x, y}`, `label`, optional `comment`, optional `items` | A block the reviewer dragged and/or resized. The move itself is the request, even with no comment. |
 
 Optional on any item:

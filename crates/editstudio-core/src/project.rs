@@ -248,7 +248,10 @@ fn check_page(page: &Page) -> Result<(), ProjectError> {
             Shape::Point { at } => canvas.contains(*at),
             Shape::Rect { rect } => !rect.is_empty() && rect.intersect(&canvas) == *rect,
             Shape::Arrow { from, to } => canvas.contains(*from) && canvas.contains(*to) && from != to,
-            Shape::Stroke { points } => {
+            Shape::Stroke { points, pen } => {
+                if pen.as_ref().is_some_and(|p| crate::Pen::new(&p.color, p.size).is_none()) {
+                    return invalid(format!("note {} has a pen color that is not #rrggbb", note.id));
+                }
                 (2..=crate::MAX_STROKE_POINTS).contains(&points.len()) && points.iter().all(|p| canvas.contains(*p))
             }
         };

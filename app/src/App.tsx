@@ -3,7 +3,7 @@ import { ArrowUpCircle, BoxSelect, EyeOff, ExternalLink, Globe, MoveUpRight, Pen
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { api, asError, type ApiError, type NewNote, type Project, type Rect, type Smart, type UpdateStatus, type XY } from "./api";
+import { api, asError, type ApiError, type NewNote, type Project, type Rect, type Pen, type Smart, type UpdateStatus, type XY } from "./api";
 import { Canvas, type Compare, type Tool } from "./Canvas";
 import { CommandPalette, type Command } from "./CommandPalette";
 import { WindowControls } from "./WindowControls";
@@ -120,6 +120,22 @@ export function App() {
   const [pointer, setPointer] = useState<XY | null>(null);
   const [zoom, setZoom] = useState(100);
   const [fitSignal, setFitSignal] = useState(0);
+  // The draw tool's pen, kept between reviews.
+  const [pen, setPenState] = useState<Pen>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem("pen") ?? "null");
+      if (saved && /^#[0-9a-f]{6}$/.test(saved.color) && ["thin", "medium", "thick"].includes(saved.size)) return saved;
+    } catch {
+      /* the default */
+    }
+    return { color: "#e5484d", size: "medium" };
+  });
+  const setPen = useCallback((p: Pen) => {
+    setPenState(p);
+    localStorage.setItem("pen", JSON.stringify(p));
+  }, []);
+  const [zoomSignal, setZoomSignal] = useState<{ step: "in" | "out" | "actual"; n: number } | null>(null);
+  const zoomTo = useCallback((step: "in" | "out" | "actual") => setZoomSignal((z) => ({ step, n: (z?.n ?? 0) + 1 })), []);
   const [smart, setSmart] = useState<Smart>({ state: "starting" });
   const [palette, setPalette] = useState(false);
   /** A page whose choice's options are shown side by side. */
@@ -388,6 +404,15 @@ export function App() {
       } else if (mod && e.key === "0") {
         e.preventDefault();
         setFitSignal((n) => n + 1);
+      } else if (mod && (e.key === "=" || e.key === "+")) {
+        e.preventDefault();
+        zoomTo("in");
+      } else if (mod && e.key === "-") {
+        e.preventDefault();
+        zoomTo("out");
+      } else if (mod && e.key === "1") {
+        e.preventDefault();
+        zoomTo("actual");
       } else if (!mod && !e.altKey) {
         const tl = TOOLS.find((x) => x.key.toLowerCase() === e.key.toLowerCase());
         if (tl) setTool(tl.id);
@@ -442,6 +467,9 @@ export function App() {
     { id: "undo", label: t("action.undo"), hint: "Ctrl+Z", run: () => run(api.undo()) },
     { id: "redo", label: t("action.redo"), hint: "Ctrl+Y", run: () => run(api.redo()) },
     { id: "fit", label: t("action.fit"), hint: "Ctrl+0", run: () => setFitSignal((n) => n + 1) },
+    { id: "zoom-in", label: t("action.zoomIn"), hint: "Ctrl++", run: () => zoomTo("in") },
+    { id: "zoom-out", label: t("action.zoomOut"), hint: "Ctrl+-", run: () => zoomTo("out") },
+    { id: "zoom-actual", label: t("action.actualSize"), hint: "Ctrl+1", run: () => zoomTo("actual") },
     ...project.pages.filter((p) => !p.removed).map((p) => ({
       id: `page-${p.id}`,
       label: t("palette.goTo", { page: p.title }),
@@ -537,6 +565,9 @@ export function App() {
         onCompare={setCompare}
         selectedId={selected}
         fitSignal={fitSignal}
+        zoomSignal={zoomSignal}
+        pen={pen}
+        onPen={setPen}
         onSelect={setSelected}
         addNote={addNote}
         placeNote={placeNote}
@@ -600,12 +631,18 @@ export function App() {
           </button>
         )}
         <span>
-          <kbd>Ctrl</kbd> + wheel zoom · <kbd>Space</kbd> drag to pan
+          <kbd>Ctrl</kbd> + wheel or <kbd>Ctrl</kbd> <kbd>+</kbd>/<kbd>-</kbd> zoom · <kbd>Space</kbd> drag to pan
         </span>
         <button className="icon-btn" style={{ width: 20, height: 20 }} title={`${t("action.fit")} (Ctrl+0)`} onClick={() => setFitSignal((n) => n + 1)}>
           <Maximize size={12} />
         </button>
-        <span className="num">{t("status.zoom", { z: zoom })}</span>
+        <button
+          className="zoom-btn num"
+          title={zoom === 100 ? `${t("action.fit")} (Ctrl+0)` : `${t("action.actualSize")} (Ctrl+1)`}
+          onClick={() => (zoom === 100 ? setFitSignal((n) => n + 1) : zoomTo("actual"))}
+        >
+          {t("status.zoom", { z: zoom })}
+        </button>
       </footer>
 
       {toast && <div className="toast">{toast}</div>}

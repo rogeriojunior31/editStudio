@@ -67,7 +67,20 @@ fn draw_line_item(canvas: &mut Canvas, item: &Value, offset: (i64, i64)) {
         }
         Some("stroke") => {
             let line: Vec<_> = points(&item["points"]).into_iter().map(shift).collect();
-            canvas.polyline(&line, REGION);
+            // The person's pen: its color, and its size around the usual width.
+            let pen = &item["pen"];
+            let color = pen["color"].as_str().and_then(|c| crate::Pen::new(c, crate::PenSize::Medium)).map_or(REGION, |p| {
+                let [r, g, b] = p.rgb();
+                Rgba([r, g, b, 255])
+            });
+            let usual = canvas.stroke;
+            canvas.stroke = match pen["size"].as_str() {
+                Some("thin") => (usual / 2).max(1),
+                Some("thick") => usual * 2,
+                _ => usual,
+            };
+            canvas.polyline(&line, color);
+            canvas.stroke = usual;
         }
         _ => {}
     }

@@ -340,8 +340,8 @@ pub fn remap_notes(notes: &[Note], before: &LayoutState, after: &LayoutState) ->
                     note.shape = Shape::Arrow { from, to };
                 }
             }
-            Shape::Stroke { points } => {
-                note.shape = Shape::Stroke { points: points.iter().map(|p| follow(*p).unwrap_or(*p)).collect() };
+            Shape::Stroke { points, pen } => {
+                note.shape = Shape::Stroke { points: points.iter().map(|p| follow(*p).unwrap_or(*p)).collect(), pen };
             }
             Shape::Rect { rect } => {
                 if let Some(t) = rectangle_note_transform(RectF::from(rect), &ordered, &corr) {

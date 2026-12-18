@@ -328,3 +328,24 @@ fn a_note_points_the_agent_at_the_image_the_person_attached() {
     let bundle = export(&review);
     assert!(bundle.json["pages"][0]["items"][0].get("reference").is_none(), "no pointer to a page left out");
 }
+
+#[test]
+fn a_line_keeps_the_pen_it_was_drawn_with() {
+    use editstudio_core::{Pen, PenSize, Shape};
+    let mut p = page("home");
+    let blue = Pen::new("#0A84FF", PenSize::Thick).unwrap();
+    assert_eq!(blue.color, "#0a84ff");
+    p.notes = vec![
+        Note::new(Shape::Stroke { points: vec![Point::new(20, 60), Point::new(140, 60)], pen: Some(blue) }, "Underline"),
+        Note::stroke(vec![Point::new(20, 100), Point::new(140, 100)], "Default pen"),
+    ];
+    let bundle = export(&Review { title: "t".into(), notes: vec![], pages: vec![p], ..Default::default() });
+    let items = &bundle.json["pages"][0]["items"];
+    assert_eq!(items[0]["pen"], json!({ "color": "#0a84ff", "size": "thick" }));
+    assert!(items[1].get("pen").is_none());
+    // The annotated page draws the line in its color.
+    let annotated = image::load_from_memory(&bundle.files["pages/home/annotated.png"]).unwrap().to_rgba8();
+    assert_eq!(annotated.get_pixel(80, 60).0, [10, 132, 255, 255]);
+    assert_eq!(annotated.get_pixel(80, 100).0, [229, 72, 77, 255]);
+    assert!(Pen::new("blue", PenSize::Thin).is_none());
+}

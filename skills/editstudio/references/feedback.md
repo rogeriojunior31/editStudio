@@ -75,7 +75,7 @@ Every item has `n`, the number the person saw on screen; refer to items by it.
 | `point` | `at {x, y}` | About the element at that spot |
 | `region` | `rect` | About the element or area in the box; `target.label` names what was picked (`Table row`, `Button`) when it was picked, not drawn |
 | `arrow` | `from`, `to` | What is at `from` belongs at, or relates to, `to`; the comment says which |
-| `stroke` | `points`, `rect` | A freehand circle, cross-out or underline around `rect`; the comment says what to do, the gesture shows where |
+| `stroke` | `points`, `rect`, `pen` | A freehand circle, cross-out or underline around `rect`; the comment says what to do, the gesture shows where. `pen.color` means something only when a comment says so |
 | `move` | `from`, `to`, `scale` (only when the size changed), `label`, optional `comment`, optional `items` | The block at `from` goes to `to`, resized by `scale`. The move itself is the request, with or without a comment; a comment adds to it. `label` names what was picked; `Manual region` means a box drawn by hand |
 
 Every kind has a `comment` (optional on `move`). Optional on any item: `crop` (close-up

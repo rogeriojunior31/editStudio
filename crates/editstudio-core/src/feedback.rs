@@ -333,9 +333,12 @@ fn page_items(page: &Page) -> Vec<Value> {
                 item.insert("from".into(), json!({ "x": from.x, "y": from.y }));
                 item.insert("to".into(), json!({ "x": to.x, "y": to.y }));
             }
-            Shape::Stroke { points } => {
+            Shape::Stroke { points, pen } => {
                 item.insert("kind".into(), json!("stroke"));
                 item.insert("points".into(), json!(points.iter().map(|p| [p.x, p.y]).collect::<Vec<_>>()));
+                if let Some(pen) = pen {
+                    item.insert("pen".into(), json!({ "color": pen.color, "size": pen.size.name() }));
+                }
             }
         }
         if let (Shape::Arrow { .. } | Shape::Stroke { .. }, Some(bounds)) = (&note.shape, note.shape.bounds()) {
