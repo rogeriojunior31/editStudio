@@ -41,6 +41,8 @@ export type Page = {
   option: string | null;
   /** The person picked this page's option. */
   chosen: boolean;
+  /** The person brought this screenshot into the review (pasted, dropped or picked a file). */
+  addedByReviewer: boolean;
   look: string;
   /** Sprite sheet or GIF: where each frame is, clip by clip. */
   animation: { clips: Clip[] } | null;
@@ -89,7 +91,7 @@ export type NewNote =
   | { kind: "page" }
   | { kind: "review" };
 
-type Edit = { project: Project; result?: { note?: Note }; reloaded?: boolean };
+type Edit = { project: Project; result?: { note?: Note; page?: { id: string } }; reloaded?: boolean };
 
 export const api = {
   launchPath: () => invoke<string | null>("launch_path"),
@@ -99,6 +101,8 @@ export const api = {
     invoke<Edit>("add_note", { page, note, comment, ownership: ownership ?? null }),
   placeNote: (page: string, id: string, note: NewNote, ownership?: "child" | "standalone") =>
     invoke<Edit>("place_note", { page, id, note, ownership: ownership ?? null }),
+  addPageFile: (path: string, after: string | null) => invoke<Edit>("add_page_file", { path, after }),
+  addPageBytes: (bytes: Uint8Array, after: string | null) => invoke<Edit>("add_page_bytes", bytes, { headers: after ? { after } : {} }),
   editNote: (page: string | null, id: string, comment: string) => invoke<Edit>("edit_note", { page, id, comment }),
   removeNote: (page: string | null, id: string) => invoke<Edit>("remove_note", { page, id }),
   setPageRemoved: (page: string, removed: boolean) => invoke<Edit>("set_page_removed", { page, removed }),

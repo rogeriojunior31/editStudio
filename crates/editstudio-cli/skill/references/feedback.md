@@ -45,6 +45,11 @@ relative to it.
   global style. Each one is a request like any item.
 - `pages`: only pages with feedback. `unchangedPages` were reviewed and need
   nothing.
+- A page whose `context.addedBy` is `"reviewer"` is a screenshot the person
+  brought in (pasted or dropped in the window): a reference ("make it look like
+  this"), another app, or a bug they saw. It is always in `pages`, notes or not.
+  Read it with its notes; it is not a page of yours to recapture, and it has no
+  `url`.
 - `choices`: decisions between options (references/options.md): each with its
   `options` and the `chosen` one (`null` when none fits; the notes on the
   options say why). Options are not listed in `unchangedPages`.

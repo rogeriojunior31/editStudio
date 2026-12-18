@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { BoxSelect, ExternalLink, Globe, MoveUpRight, PenLine, Search as CommandIcon, Maximize, MousePointer2, Move, Redo2, Send, SquareDashedMousePointer, Undo2, CheckCircle2, FolderOpen } from "lucide-react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { api, asError, type ApiError, type NewNote, type Project, type Rect, type Smart, type XY } from "./api";
 import { Canvas, type Compare, type Tool } from "./Canvas";
@@ -12,6 +13,8 @@ import { ChoiceBar, OptionsCompare, optionsOf } from "./Choices";
 import { t, type Key } from "./i18n";
 
 const POLL_MS = 1500;
+const IMAGE_EXTENSIONS = ["png", "jpg", "jpeg", "webp", "bmp", "gif"];
+const isImage = (path: string) => IMAGE_EXTENSIONS.includes(path.split(".").pop()?.toLowerCase() ?? "");
 
 function Mark() {
   return (
@@ -228,6 +231,63 @@ export function App() {
   const moveBlock = (from: Rect, to: Rect) => run(api.moveBlock(page!.id, from, to));
   const snapRect = (rect: Rect) => api.snapRect(page!.id, rect).catch(() => null);
 
+  // Screenshots the person brings in become pages after the one shown, and open.
+  const pageRef = useRef(page);
+  pageRef.current = page;
+  async function bring(call: () => Promise<{ project: Project; result?: { page?: { id: string } } }>) {
+    try {
+      const r = await call();
+      show(r.project);
+      const id = r.result?.page?.id;
+      if (id) {
+        setPageId(id);
+        setSelected(null);
+        flash(t("pages.added", { page: r.project.pages.find((p) => p.id === id)?.title ?? id }));
+      }
+    } catch (e) {
+      flash(asError(e).message);
+    }
+  }
+  async function bringFiles(paths: string[]) {
+    // One after another, each after the one added before it.
+    for (const path of paths) await bring(() => api.addPageFile(path, pageRef.current?.id ?? null));
+  }
+  async function pickImages() {
+    const picked = await openDialog({ multiple: true, title: t("pages.add"), filters: [{ name: "Images", extensions: IMAGE_EXTENSIONS }] });
+    if (picked) await bringFiles(Array.isArray(picked) ? picked : [picked]);
+  }
+
+  // Ctrl+V with an image on the clipboard (outside a text box) adds it as a page.
+  useEffect(() => {
+    if (!project) return;
+    const paste = (e: ClipboardEvent) => {
+      if (e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLInputElement) return;
+      const file = Array.from(e.clipboardData?.items ?? []).find((i) => i.kind === "file" && i.type.startsWith("image/"))?.getAsFile();
+      if (!file) return;
+      e.preventDefault();
+      void file.arrayBuffer().then((b) => bring(() => api.addPageBytes(new Uint8Array(b), pageRef.current?.id ?? null)));
+    };
+    window.addEventListener("paste", paste);
+    return () => window.removeEventListener("paste", paste);
+  }, [!!project]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Image files dropped on the window.
+  const [dropping, setDropping] = useState(false);
+  useEffect(() => {
+    if (!project) return;
+    const off = getCurrentWebview().onDragDropEvent((e) => {
+      const p = e.payload;
+      if (p.type === "enter") setDropping(p.paths.some(isImage));
+      else if (p.type === "leave") setDropping(false);
+      else if (p.type === "drop") {
+        setDropping(false);
+        const images = p.paths.filter(isImage);
+        if (images.length) void bringFiles(images);
+      }
+    });
+    return () => void off.then((f) => f());
+  }, [!!project]); // eslint-disable-line react-hooks/exhaustive-deps
+
   async function finish() {
     if (sending) return;
     setSending(true);
@@ -399,6 +459,7 @@ export function App() {
         }}
         onRestore={(id) => run(api.setPageRemoved(id, false))}
         onCompare={setComparing}
+        onAdd={pickImages}
       />
 
       {page.choice && (
@@ -410,6 +471,12 @@ export function App() {
           onChoose={choose}
           onCompare={() => setComparing(page.id)}
         />
+      )}
+
+      {dropping && (
+        <div className="drop-overlay" aria-hidden>
+          <span>{t("pages.drop")}</span>
+        </div>
       )}
 
       <Canvas

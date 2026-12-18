@@ -6,6 +6,7 @@
 
 use editstudio_cli::notes::{self, Destination, Ownership, Picked, Source, Spot};
 use editstudio_cli::out::{Failure, Outcome};
+use editstudio_cli::rounds::{self, AddArgs, Loaded};
 use editstudio_core::layout::LayoutState;
 use editstudio_core::project::{load_project, save_project, ProjectError, PROJECT_FILE};
 use editstudio_core::session::{
@@ -353,6 +354,67 @@ fn place_note(state: State<AppState>, page: String, id: String, note: NewNote, o
     })
 }
 
+/// A screenshot the person brings into the review becomes a new page after
+/// `after`. Its context says so (`addedBy: reviewer`) for the agent. Not
+/// undone with undo (no image is); the person removes it like any page.
+fn add_image(state: &AppState, file: &Path, title: String, after: Option<String>) -> Reply {
+    let loaded = Loaded::from_file(file).map_err(fail)?;
+    let dir = state.open.lock().unwrap().as_ref().ok_or_else(none_open)?.dir.clone();
+    let target = file.to_string_lossy().into_owned();
+    let args = AddArgs {
+        id: None,
+        title: Some(title),
+        replace: false,
+        context: Some(json!({ "addedBy": "reviewer" }).to_string()),
+        after,
+        pixel_ratio: None,
+        choice: None,
+        option: None,
+        last_review: None,
+    };
+    edit(state, |r| rounds::add(&dir, r, &target, loaded.clone(), args.clone()))
+}
+
+/// An image file dropped on the window or picked in the Pages panel.
+#[tauri::command]
+fn add_page_file(state: State<AppState>, path: PathBuf, after: Option<String>) -> Reply {
+    let title = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "Image".into());
+    add_image(&state, &path, title, after)
+}
+
+/// An image pasted into the window: its bytes, the page to add it after in the `after` header.
+#[tauri::command]
+fn add_page_bytes(state: State<AppState>, request: tauri::ipc::Request<'_>) -> Reply {
+    // Raw bytes, or, where the webview sends invoke bodies as JSON, the same
+    // bytes as an array or as an object keyed by index (a serialized Uint8Array).
+    let bytes: Vec<u8> = match request.body() {
+        tauri::ipc::InvokeBody::Raw(bytes) => bytes.clone(),
+        tauri::ipc::InvokeBody::Json(Value::Array(items)) => items.iter().filter_map(|v| v.as_u64().map(|b| b as u8)).collect(),
+        tauri::ipc::InvokeBody::Json(Value::Object(map)) => {
+            let mut indexed: Vec<(usize, u8)> = map.iter().filter_map(|(k, v)| Some((k.parse().ok()?, v.as_u64()? as u8))).collect();
+            indexed.sort_unstable_by_key(|(i, _)| *i);
+            indexed.into_iter().map(|(_, b)| b).collect()
+        }
+        _ => return Err(fail(Failure::invalid("expected the image's bytes"))),
+    };
+    let bytes = bytes.as_slice();
+    if bytes.len() as u64 > rounds::MAX_INPUT_BYTES {
+        return Err(fail(Failure::invalid("the image is larger than 48 MiB")));
+    }
+    let format = image::guess_format(bytes).map_err(|_| fail(Failure::invalid("the clipboard holds no image editStudio can read")))?;
+    let after = request.headers().get("after").and_then(|v| v.to_str().ok()).map(str::to_owned);
+    // Named for the page id it gives ("pasted", "pasted-2"...), in a folder of its own.
+    let folder = std::env::temp_dir().join(format!("editstudio-paste-{}", editstudio_core::note::unique_id()));
+    let file = folder.join(format!("pasted.{}", format.extensions_str().first().copied().unwrap_or("png")));
+    let written = std::fs::create_dir_all(&folder).and_then(|_| std::fs::write(&file, bytes));
+    let result = match written {
+        Ok(()) => add_image(&state, &file, "Pasted image".into(), after),
+        Err(e) => Err(fail(Failure::new("io_error", 5, format!("could not keep the pasted image: {e}")))),
+    };
+    let _ = std::fs::remove_dir_all(&folder);
+    result
+}
+
 #[tauri::command]
 fn edit_note(state: State<AppState>, page: Option<String>, id: String, comment: String) -> Reply {
     edit(&state, |r| notes::edit(r, page.as_deref(), &id, &comment))
@@ -582,6 +644,8 @@ pub fn run() {
             poll,
             add_note,
             place_note,
+            add_page_file,
+            add_page_bytes,
             edit_note,
             remove_note,
             set_page_removed,

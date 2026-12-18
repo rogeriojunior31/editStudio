@@ -1361,3 +1361,36 @@ button.page-url:hover .page-url-open {
   width: 100%;
   height: auto;
 }
+
+/* Screenshots the person brings in: the Pages panel's add button, their badge, and dropping files. */
+.pages .panel-head .count {
+  margin-left: auto;
+}
+.pages .panel-head .pages-add {
+  margin: 0 -6px 0 6px;
+}
+.badge-yours {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--accent);
+}
+.drop-overlay {
+  position: fixed;
+  inset: 44px 0 26px;
+  z-index: 40;
+  display: grid;
+  place-items: center;
+  margin: 10px;
+  border: 2px dashed var(--accent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--bg) 70%, transparent);
+  pointer-events: none;
+}
+.drop-overlay span {
+  padding: 10px 16px;
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+  box-shadow: var(--shadow);
+}

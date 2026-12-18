@@ -266,3 +266,18 @@ fn marked_areas_carry_the_text_read_in_them() {
     // No reader, no text: the default export does not read.
     assert!(export(&review).json["pages"][0]["items"][0].get("screenText").is_none());
 }
+
+#[test]
+fn a_screenshot_the_person_brought_in_is_a_page_even_without_notes() {
+    let mut home = page("home");
+    home.notes = vec![Note::point(Point::new(12, 34), "Like the reference")];
+    let mut reference = page("pasted");
+    reference.context = Some(json!({ "addedBy": "reviewer" }));
+    let review = Review { pages: vec![home, reference, page("settings")], ..Default::default() };
+    let bundle = export(&review);
+    let ids: Vec<&str> = bundle.json["pages"].as_array().unwrap().iter().map(|p| p["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["home", "pasted"]);
+    assert_eq!(bundle.json["pages"][1]["context"]["addedBy"], "reviewer");
+    assert!(bundle.files.contains_key("pages/pasted/original.png"));
+    assert_eq!(bundle.json["unchangedPages"], json!([{ "id": "settings", "title": "SETTINGS" }]));
+}

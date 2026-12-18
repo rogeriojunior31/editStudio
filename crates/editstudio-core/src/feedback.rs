@@ -431,7 +431,8 @@ fn png(image: &image::RgbaImage) -> Vec<u8> {
 pub type ReadText<'a> = &'a dyn Fn(&image::RgbaImage) -> Option<String>;
 
 /// Builds the feedback bundle for a review. Pages without feedback are listed
-/// in `unchangedPages` only, without images.
+/// in `unchangedPages` only, without images; a screenshot the person brought
+/// in (`context.addedBy: "reviewer"`) is always a page, with its image.
 pub fn export_review(review: &Review) -> Result<FeedbackBundle, ExportError> {
     export_review_with(review, None)
 }
@@ -452,7 +453,9 @@ pub fn export_review_with(review: &Review, read: Option<ReadText>) -> Result<Fee
             removed.push(json!({ "id": page.id, "title": page.title }));
             continue;
         }
-        if !page.has_feedback() {
+        // A screenshot the person brought in is something to look at, notes or not.
+        let brought = page.context.as_ref().is_some_and(|c| c["addedBy"] == "reviewer");
+        if !page.has_feedback() && !brought {
             if page.choice.is_some() {
                 // An option is answered in `choices`, not left "as it is".
                 continue;

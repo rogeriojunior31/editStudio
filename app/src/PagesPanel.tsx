@@ -1,4 +1,4 @@
-import { Check, LayoutGrid, RotateCcw, X } from "lucide-react";
+import { Check, ImagePlus, LayoutGrid, RotateCcw, X } from "lucide-react";
 import type { Page } from "./api";
 import { pageUrl } from "./api";
 import { t } from "./i18n";
@@ -12,6 +12,8 @@ type Props = {
   onRestore(id: string): void;
   /** Show every option of the choice side by side. */
   onCompare(id: string): void;
+  /** Pick image files to add as pages. */
+  onAdd(): void;
 };
 
 /** Pages in order, the options of a choice together where its first option is. */
@@ -31,7 +33,7 @@ function entries(pages: Page[]): Entry[] {
   return out;
 }
 
-export function PagesPanel({ pages, current, onPick, onRemove, onRestore, onCompare }: Props) {
+export function PagesPanel({ pages, current, onPick, onRemove, onRestore, onCompare, onAdd }: Props) {
   const kept = pages.filter((p) => !p.removed);
   const removed = pages.filter((p) => p.removed);
   const row = (p: Page) => (
@@ -42,6 +44,11 @@ export function PagesPanel({ pages, current, onPick, onRemove, onRestore, onComp
         </span>
         <div className="page-meta">
           <span className="page-name">{p.title}</span>
+          {p.addedByReviewer && (
+            <span className="badge badge-yours" title={t("pages.yoursHint")}>
+              {t("pages.yours")}
+            </span>
+          )}
           {p.chosen && (
             <span className="badge badge-chosen">
               <Check size={11} /> {t("choice.chosen")}
@@ -62,6 +69,9 @@ export function PagesPanel({ pages, current, onPick, onRemove, onRestore, onComp
       <div className="panel-head">
         {t("pages.title")}
         <span className="count">{kept.length}</span>
+        <button className="icon-btn pages-add" title={t("pages.add")} aria-label={t("pages.add")} onClick={onAdd}>
+          <ImagePlus />
+        </button>
       </div>
       <div className="panel-body">
         {entries(kept).map((e) =>

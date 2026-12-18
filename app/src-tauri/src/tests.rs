@@ -132,6 +132,27 @@ fn a_region_the_window_picked_tells_the_agent_how_it_was_found() {
 }
 
 #[test]
+fn an_image_the_person_brings_becomes_a_page_the_agent_knows_is_theirs() {
+    let dir = Dir::new("bring");
+    let path = project(&dir);
+    let app = app();
+    open_project(app.state(), path.clone()).unwrap();
+    let image = dir.0.join("Reference shot.png");
+    RgbaImage::from_pixel(64, 48, Rgba([10, 120, 60, 255])).save(&image).unwrap();
+
+    let added = add_page_file(app.state(), image.clone(), Some("home".into())).unwrap();
+    assert_eq!(added["result"]["position"], 2);
+    let page = &on_disk(&path).pages[1];
+    assert_eq!((page.title.as_str(), page.image.width()), ("Reference shot", 64));
+    assert_eq!(page.context.as_ref().unwrap()["addedBy"], "reviewer");
+
+    let again = add_page_file(app.state(), image, None).unwrap();
+    assert_ne!(again["result"]["page"]["id"], added["result"]["page"]["id"], "each gets its own id");
+    let missing = add_page_file(app.state(), dir.0.join("nope.png"), None).unwrap_err();
+    assert_eq!(missing["code"], "not_found");
+}
+
+#[test]
 fn edits_made_while_the_agent_saved_keep_the_agents_work() {
     let dir = Dir::new("agent");
     let path = project(&dir);

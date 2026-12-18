@@ -42,6 +42,7 @@ intent; build it with the codebase's layout (reorder nodes, flex/grid, gap, padd
 not absolute positions. A top-level note or the same request on several pages belongs in the shared \
 token or component. Next rounds refresh the pages your changes touched, shared components included; \
 removedPages are pages the person took out of the review: leave them out.\n\
+A page with context.addedBy \"reviewer\" is a screenshot the person brought in (a reference, another app): read it with its notes; it is not yours to recapture.\n\
 Options: when the person asks for alternatives to choose from, build each as a prototype in its own \
 git worktree (.editstudio/worktrees/<id>, branch editstudio/<id>), leaving the working tree as it is, \
 and start one review with choice set (options with name and pages when each shows on several \

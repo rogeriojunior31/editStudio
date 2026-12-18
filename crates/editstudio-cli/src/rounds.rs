@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-const MAX_INPUT_BYTES: u64 = 48 * 1024 * 1024;
+pub const MAX_INPUT_BYTES: u64 = 48 * 1024 * 1024;
 
 pub fn load_image(path: &Path) -> Result<image::RgbaImage, Failure> {
     let meta = std::fs::metadata(path).map_err(|e| Failure::not_found(format!("{}: {e}", path.display())))?;
@@ -199,6 +199,7 @@ fn page_spec(spec: &str, taken: &[String]) -> Result<(String, PathBuf, Option<St
 }
 
 /// A page about to be made: from an image file, or a web page loaded now.
+#[derive(Clone)]
 pub struct Loaded {
     image: image::RgbaImage,
     animation: Option<Animation>,
@@ -209,6 +210,14 @@ pub struct Loaded {
     pub title: Option<String>,
     /// How the web page was taken.
     capture: Option<Value>,
+}
+
+impl Loaded {
+    /// An image file: PNG, JPEG, WebP, BMP, or a GIF that plays.
+    pub fn from_file(path: &Path) -> Result<Loaded, Failure> {
+        let (image, animation) = load_page_image(path, &Sheet::default())?;
+        Ok(Loaded { image, animation, context: None, pixel_ratio: None, title: None, capture: None })
+    }
 }
 
 pub fn load(target: &str, sheet: &Sheet, web: &crate::web::Page) -> Result<Loaded, Failure> {
