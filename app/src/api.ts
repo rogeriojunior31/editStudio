@@ -19,6 +19,8 @@ export type Note = {
   comment?: string;
   label?: string;
   parent?: { state: "child" | "unconfirmed"; n: number | null };
+  /** The page holding an image the person attached ("like this"). */
+  reference?: string;
 };
 
 export type Region = { rect: Rect; label: string };
@@ -101,8 +103,14 @@ export const api = {
     invoke<Edit>("add_note", { page, note, comment, ownership: ownership ?? null }),
   placeNote: (page: string, id: string, note: NewNote, ownership?: "child" | "standalone") =>
     invoke<Edit>("place_note", { page, id, note, ownership: ownership ?? null }),
-  addPageFile: (path: string, after: string | null) => invoke<Edit>("add_page_file", { path, after }),
-  addPageBytes: (bytes: Uint8Array, after: string | null) => invoke<Edit>("add_page_bytes", bytes, { headers: after ? { after } : {} }),
+  /** An image file as a page; with forNote, as that note's reference image. */
+  addPageFile: (path: string, after: string | null, forNote?: { page: string; note: string }) =>
+    invoke<Edit>("add_page_file", { path, after, notePage: forNote?.page ?? null, note: forNote?.note ?? null }),
+  addPageBytes: (bytes: Uint8Array, after: string | null, forNote?: { page: string; note: string }) =>
+    invoke<Edit>("add_page_bytes", bytes, {
+      headers: { ...(after ? { after } : {}), ...(forNote ? { "note-page": forNote.page, note: forNote.note } : {}) },
+    }),
+  detachImage: (page: string, id: string) => invoke<Edit>("detach_image", { page, id }),
   editNote: (page: string | null, id: string, comment: string) => invoke<Edit>("edit_note", { page, id, comment }),
   removeNote: (page: string | null, id: string) => invoke<Edit>("remove_note", { page, id }),
   setPageRemoved: (page: string, removed: boolean) => invoke<Edit>("set_page_removed", { page, removed }),

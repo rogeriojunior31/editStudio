@@ -50,6 +50,8 @@ type Props = {
   placeNote(id: string, note: NewNote, ownership?: "child" | "standalone"): Promise<ApiError | null>;
   moveBlock(from: Rect, to: Rect): Promise<ApiError | null>;
   snapRect(rect: Rect): Promise<Rect | null>;
+  /** The page holding a note's attached image, while it is in the review. */
+  referenceOf(id: string): Page | null;
   /** Pixelate an area for good: private data the agent should not see. */
   hideArea(rect: Rect): void;
   /** Smart select is on: only its answers are offered while hovering. */
@@ -853,7 +855,13 @@ export function Canvas(props: Props) {
                 <rect {...R(n.rect)} fill={n.id === selected ? "var(--move-soft)" : "none"} stroke="var(--move)" strokeWidth={n.id === selected ? 2.5 : 1.5} />
               </g>
             ) : n.rect ? (
-              <rect key={n.id} {...R(n.rect)} fill={n.id === selected ? "var(--accent-soft)" : "none"} stroke="var(--accent)" strokeWidth={n.id === selected ? 2.5 : 1.5} />
+              <g key={n.id}>
+                {/* The image the person attached, shown where it should go. */}
+                {n.kind === "region" && n.reference && props.referenceOf(n.reference) && (
+                  <image {...R(n.rect)} href={pageUrl(props.referenceOf(n.reference)!)} preserveAspectRatio="xMidYMid meet" opacity={0.92} pointerEvents="none" />
+                )}
+                <rect {...R(n.rect)} fill={n.id === selected ? "var(--accent-soft)" : "none"} stroke="var(--accent)" strokeWidth={n.id === selected ? 2.5 : 1.5} />
+              </g>
             ) : null,
           )}
           {picking && hovered && (

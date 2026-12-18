@@ -140,20 +140,20 @@ fn an_image_the_person_brings_becomes_a_page_the_agent_knows_is_theirs() {
     let image = dir.0.join("Reference shot.png");
     RgbaImage::from_pixel(64, 48, Rgba([10, 120, 60, 255])).save(&image).unwrap();
 
-    let added = add_page_file(app.state(), image.clone(), Some("home".into())).unwrap();
+    let added = add_page_file(app.state(), image.clone(), Some("home".into()), None, None).unwrap();
     assert_eq!(added["result"]["position"], 2);
     let page = &on_disk(&path).pages[1];
     assert_eq!((page.title.as_str(), page.image.width()), ("Reference shot", 64));
     assert_eq!(page.context.as_ref().unwrap()["addedBy"], "reviewer");
 
-    let again = add_page_file(app.state(), image, None).unwrap();
+    let again = add_page_file(app.state(), image, None, None, None).unwrap();
     assert_ne!(again["result"]["page"]["id"], added["result"]["page"]["id"], "each gets its own id");
-    let missing = add_page_file(app.state(), dir.0.join("nope.png"), None).unwrap_err();
+    let missing = add_page_file(app.state(), dir.0.join("nope.png"), None, None, None).unwrap_err();
     assert_eq!(missing["code"], "not_found");
 
     // Adding a page takes no undo step: undo right after takes back the note before it.
     add_note(app.state(), Some("home".into()), point(10, 10), "Before the page".into(), None).unwrap();
-    add_page_file(app.state(), dir.0.join("Reference shot.png"), None).unwrap();
+    add_page_file(app.state(), dir.0.join("Reference shot.png"), None, None, None).unwrap();
     undo(app.state()).unwrap();
     assert_eq!(note_count(&path), 0);
     assert_eq!(on_disk(&path).pages.len(), 4, "the pages stay");
@@ -269,4 +269,34 @@ fn hiding_private_data_pixelates_the_screenshot_and_undo_brings_it_back() {
 
     let off = hide_area(app.state(), "home".into(), rect(500, 500, 10, 10)).unwrap_err();
     assert_eq!(off["code"], "invalid_arguments");
+}
+
+#[test]
+fn an_image_attached_to_a_note_shows_the_agent_what_it_means() {
+    let dir = Dir::new("attach");
+    let path = project(&dir);
+    let app = app();
+    open_project(app.state(), path.clone()).unwrap();
+    let added =
+        add_note(app.state(), Some("home".into()), NewNote::Rect { rect: rect(20, 20, 60, 30), picked: None }, "This icon".into(), None)
+            .unwrap();
+    let note = added["result"]["note"]["id"].as_str().unwrap().to_owned();
+    let icon = dir.0.join("icon.png");
+    RgbaImage::from_pixel(32, 32, Rgba([200, 30, 30, 255])).save(&icon).unwrap();
+
+    let attached = add_page_file(app.state(), icon, None, Some("home".into()), Some(note.clone())).unwrap();
+    let reference = attached["result"]["page"]["id"].as_str().unwrap().to_owned();
+    assert_eq!(attached["result"]["note"]["reference"], reference.as_str());
+    let saved = on_disk(&path);
+    assert_eq!(saved.pages[1].id, reference, "right after the note's page");
+    assert_eq!(saved.pages[1].title, "Reference for note 1");
+    assert_eq!(saved.pages[0].notes[0].embedded_image_id.as_deref(), Some(reference.as_str()));
+
+    detach_image(app.state(), "home".into(), note.clone()).unwrap();
+    assert_eq!(on_disk(&path).pages[0].notes[0].embedded_image_id, None);
+    undo(app.state()).unwrap();
+    assert_eq!(on_disk(&path).pages[0].notes[0].embedded_image_id.as_deref(), Some(reference.as_str()), "undo puts the link back");
+
+    let missing = add_page_file(app.state(), dir.0.join("icon.png"), None, Some("home".into()), Some("nope".into())).unwrap_err();
+    assert_eq!(missing["code"], "not_found");
 }

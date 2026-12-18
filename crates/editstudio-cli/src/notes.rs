@@ -245,6 +245,9 @@ pub fn note_json(page: &Page, index: usize) -> Value {
     if note.target != Target::manual() {
         o.insert("label".into(), note.target.label.clone().into());
     }
+    if let Some(reference) = &note.embedded_image_id {
+        o.insert("reference".into(), reference.clone().into());
+    }
     if let Some(link) = note.parent {
         let parent = page.notes.iter().position(|n| n.movement_source.is_some_and(|s| s == link.source)).map(|i| i + 1);
         let state = if link.state == ParentState::Child { "child" } else { "unconfirmed" };
@@ -392,6 +395,25 @@ pub fn edit(review: &mut Review, page: Option<&str>, id: &str, text: &str) -> Ou
     let listed = note_json(&review.pages[p], i);
     let page_id = review.pages[p].id.clone();
     Ok(json!({ "page": page_id, "note": listed }))
+}
+
+/// Points a note at an image the person attached, a page of the review
+/// ("like this"), or with `None` lets go of it. The page stays.
+pub fn set_reference(review: &mut Review, page: Option<&str>, id: &str, reference: Option<&str>) -> Outcome {
+    if let Some(r) = reference {
+        if !review.pages.iter().any(|p| p.id == r) {
+            return Err(Failure::not_found(format!("no page {r:?} to point at")));
+        }
+    }
+    let (p, i) = find_note(review, page, id)?;
+    if review.pages[p].id.as_str() == reference.unwrap_or_default() {
+        return Err(Failure::invalid("a note cannot point at its own page"));
+    }
+    let note = &mut review.pages[p].notes[i];
+    note.embedded_image_id = reference.map(str::to_owned);
+    note.updated_at = editstudio_core::note::timestamp();
+    let listed = note_json(&review.pages[p], i);
+    Ok(json!({ "page": review.pages[p].id, "note": listed }))
 }
 
 /// Puts a note somewhere else on its page, or reshapes it: a point moves, a

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { FileText, Layers, MessageSquarePlus, Trash2 } from "lucide-react";
+import { FileText, ImagePlus, Layers, MessageSquarePlus, Trash2, X } from "lucide-react";
 import type { ApiError, Note, Page, Project } from "./api";
+import { pageUrl } from "./api";
 import { t, type Key } from "./i18n";
 
 type Props = {
@@ -12,6 +13,9 @@ type Props = {
   onGoTo(pageId: string, noteId: string | null): void;
   onEdit(id: string, comment: string, pageLevel: boolean): Promise<ApiError | null>;
   onDelete(id: string, pageLevel: boolean): void;
+  /** Pick an image that shows what the note means. */
+  onAttach(id: string): void;
+  onDetach(id: string): void;
   onAdd(kind: "page" | "review", comment: string): Promise<ApiError | null>;
 };
 
@@ -142,7 +146,34 @@ export function NotesPanel(props: Props) {
               ) : (
                 <div className={`note-text${n.comment ? "" : " empty"}`}>{n.comment || t("notes.movePlaceholder")}</div>
               )}
+              {(() => {
+                const ref = n.reference ? project.pages.find((p) => p.id === n.reference && !p.removed) : undefined;
+                return (
+                  ref && (
+                    <div className="note-ref" onClick={(e) => e.stopPropagation()}>
+                      <button className="note-ref-open" title={t("notes.openAttached")} onClick={() => props.onGoTo(ref.id, null)}>
+                        <img src={pageUrl(ref)} alt="" draggable={false} />
+                        <span>{ref.title}</span>
+                      </button>
+                      <button className="icon-btn" title={t("notes.detach")} aria-label={t("notes.detach")} onClick={() => props.onDetach(n.id)}>
+                        <X />
+                      </button>
+                    </div>
+                  )
+                );
+              })()}
             </div>
+            <button
+              className="icon-btn note-attach"
+              title={t("notes.attach")}
+              aria-label={t("notes.attach")}
+              onClick={(e) => {
+                e.stopPropagation();
+                props.onAttach(n.id);
+              }}
+            >
+              <ImagePlus />
+            </button>
             <button
               className="icon-btn note-del"
               title={t("notes.delete")}

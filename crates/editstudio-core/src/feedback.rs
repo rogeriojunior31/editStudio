@@ -234,6 +234,23 @@ fn common(item: &mut Map<String, Value>, note: &Note) {
     if let Some(text) = &note.recognized_text {
         item.insert("screenText".into(), text.clone());
     }
+    // An image the person attached ("like this"): a page of its own they brought in.
+    if let Some(page) = &note.embedded_image_id {
+        item.insert("reference".into(), json!({ "page": page, "image": format!("pages/{page}/original.png") }));
+    }
+}
+
+/// Takes out references to pages not in the feedback (taken out of the review, or gone).
+fn drop_missing_references(items: &mut [Value], exported: &std::collections::HashSet<String>) {
+    for item in items {
+        let missing = item.get("reference").and_then(|r| r["page"].as_str()).is_some_and(|p| !exported.contains(p));
+        if let (true, Some(o)) = (missing, item.as_object_mut()) {
+            o.remove("reference");
+        }
+        if let Some(Value::Array(children)) = item.get_mut("items") {
+            drop_missing_references(children, exported);
+        }
+    }
 }
 
 /// Pixel `from`/`to` of a movement, with jitter removed; `scale` only when not 1.
@@ -521,6 +538,12 @@ pub fn export_review_with(review: &Review, read: Option<ReadText>) -> Result<Fee
         pages.push(Value::Object(entry));
     }
     let notes: Vec<&str> = review.notes.iter().map(|n| n.trim()).collect();
+    let exported: std::collections::HashSet<String> = pages.iter().filter_map(|p| p["id"].as_str().map(str::to_owned)).collect();
+    for page in &mut pages {
+        if let Some(Value::Array(items)) = page.get_mut("items") {
+            drop_missing_references(items, &exported);
+        }
+    }
     let mut json = json!({
         "format": FORMAT,
         "version": VERSION,

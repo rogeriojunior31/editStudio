@@ -393,9 +393,25 @@ fn place_note(state: State<AppState>, page: String, id: String, note: NewNote, o
 /// `after`. Its context says so (`addedBy: reviewer`) for the agent. Not
 /// undone with undo (no image is, so it takes no undo step); the person
 /// removes it like any page.
-fn add_image(state: &AppState, file: &Path, title: String, after: Option<String>) -> Reply {
+///
+/// With `for_note` (page id, note id) the image is that note's reference
+/// ("like this"): it goes right after the note's page and the note points at it.
+fn add_image(state: &AppState, file: &Path, title: String, after: Option<String>, for_note: Option<(String, String)>) -> Reply {
     let loaded = Loaded::from_file(file).map_err(fail)?;
     let target = file.to_string_lossy().into_owned();
+    let (title, after) = match &for_note {
+        Some((page, note)) => {
+            let guard = state.open.lock().unwrap();
+            let open = guard.as_ref().ok_or_else(none_open)?;
+            let n = open
+                .review
+                .page(page)
+                .and_then(|p| p.notes.iter().position(|x| x.id == *note))
+                .ok_or_else(|| fail(Failure::not_found(format!("no note {note:?} on page {page:?}"))))?;
+            (format!("Reference for note {}", n + 1), Some(page.clone()))
+        }
+        None => (title, after),
+    };
     let args = AddArgs {
         id: None,
         title: Some(title),
@@ -410,7 +426,13 @@ fn add_image(state: &AppState, file: &Path, title: String, after: Option<String>
     let mut guard = state.open.lock().unwrap();
     let open = guard.as_mut().ok_or_else(none_open)?;
     let dir = open.dir.clone();
-    let change = |r: &mut Review| rounds::add(&dir, r, &target, loaded.clone(), args.clone());
+    let change = |r: &mut Review| {
+        let mut added = rounds::add(&dir, r, &target, loaded.clone(), args.clone())?;
+        if let (Some((page, note)), Some(id)) = (&for_note, added["page"]["id"].as_str()) {
+            added["note"] = notes::set_reference(r, Some(page), note, Some(id))?["note"].take();
+        }
+        Ok(added)
+    };
     let result = change(&mut open.review).map_err(fail)?;
     match save(open, Some(&change)) {
         Ok(Saved::Plain) => Ok(json!({ "result": result, "project": view(open) })),
@@ -428,9 +450,15 @@ fn add_image(state: &AppState, file: &Path, title: String, after: Option<String>
 /// An image file dropped on the window or picked in the Pages panel. Off the
 /// window's thread: reading a big image and finding its regions takes a moment.
 #[tauri::command(async)]
-fn add_page_file(state: State<AppState>, path: PathBuf, after: Option<String>) -> Reply {
+fn add_page_file(state: State<AppState>, path: PathBuf, after: Option<String>, note_page: Option<String>, note: Option<String>) -> Reply {
     let title = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "Image".into());
-    add_image(&state, &path, title, after)
+    add_image(&state, &path, title, after, note_page.zip(note))
+}
+
+/// The note no longer points at an image (the image's page stays).
+#[tauri::command]
+fn detach_image(state: State<AppState>, page: String, id: String) -> Reply {
+    edit(&state, |r| notes::set_reference(r, Some(&page), &id, None))
 }
 
 /// An image pasted into the window: its bytes, the page to add it after in the `after` header.
@@ -456,13 +484,14 @@ fn add_page_bytes(state: State<AppState>, request: tauri::ipc::Request<'_>) -> R
         return Err(too_big());
     }
     let format = image::guess_format(bytes).map_err(|_| fail(Failure::invalid("the clipboard holds no image editStudio can read")))?;
-    let after = request.headers().get("after").and_then(|v| v.to_str().ok()).map(str::to_owned);
+    let header = |name: &str| request.headers().get(name).and_then(|v| v.to_str().ok()).map(str::to_owned);
+    let (after, for_note) = (header("after"), header("note-page").zip(header("note")));
     // Named for the page id it gives ("pasted", "pasted-2"...), in a folder of its own.
     let folder = std::env::temp_dir().join(format!("editstudio-paste-{}", editstudio_core::note::unique_id()));
     let file = folder.join(format!("pasted.{}", format.extensions_str().first().copied().unwrap_or("png")));
     let written = std::fs::create_dir_all(&folder).and_then(|_| std::fs::write(&file, bytes));
     let result = match written {
-        Ok(()) => add_image(&state, &file, "Pasted image".into(), after),
+        Ok(()) => add_image(&state, &file, "Pasted image".into(), after, for_note),
         Err(e) => Err(fail(Failure::new("io_error", 5, format!("could not keep the pasted image: {e}")))),
     };
     let _ = std::fs::remove_dir_all(&folder);
@@ -733,6 +762,7 @@ pub fn run() {
             move_page,
             rename_page,
             hide_area,
+            detach_image,
             choose_option,
             move_block,
             snap_rect,

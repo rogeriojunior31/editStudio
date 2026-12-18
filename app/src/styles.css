@@ -545,8 +545,8 @@ button.page-url:hover .page-url-open {
 
 .note {
   display: grid;
-  grid-template-columns: 22px 1fr auto;
-  gap: 10px;
+  grid-template-columns: 22px 1fr auto auto;
+  column-gap: 10px;
   padding: 9px 8px;
   border-radius: 8px;
   align-items: start;
@@ -582,12 +582,58 @@ button.page-url:hover .page-url-open {
   color: var(--text-3);
   font-style: italic;
 }
-.note-del {
+.note-del,
+.note-attach {
   opacity: 0;
 }
+.note-attach {
+  margin-right: -8px;
+}
 .note:hover .note-del,
-.note[aria-selected="true"] .note-del {
+.note[aria-selected="true"] .note-del,
+.note:hover .note-attach,
+.note[aria-selected="true"] .note-attach,
+.note-attach:focus-visible,
+.note-del:focus-visible {
   opacity: 1;
+}
+/* The image attached to a note: what the person means. */
+.note-ref {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 8px;
+}
+.note-ref-open {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+  padding: 4px;
+  border-radius: 6px;
+  background: var(--bg);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+  color: var(--text-2);
+  font-size: 12px;
+  text-align: left;
+}
+.note-ref-open:hover {
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.note-ref-open img {
+  width: 44px;
+  height: 32px;
+  object-fit: contain;
+  border-radius: 3px;
+  background: var(--canvas);
+  flex: none;
+}
+.note-ref-open span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .pin {

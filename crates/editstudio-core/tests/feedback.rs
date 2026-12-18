@@ -308,3 +308,23 @@ fn hidden_areas_are_pixelated_for_good_and_the_agent_is_told() {
     let bundle = export(&loaded);
     assert_eq!(bundle.json["pages"][0]["hidden"], json!([{ "x": 130, "y": 90, "w": 30, "h": 30 }]));
 }
+
+#[test]
+fn a_note_points_the_agent_at_the_image_the_person_attached() {
+    let mut home = page("home");
+    let mut note = Note::rect(Rect::new(10, 10, 40, 30), "Put this icon here");
+    note.embedded_image_id = Some("icon".into());
+    home.notes = vec![note];
+    let mut icon = page("icon");
+    icon.context = Some(json!({ "addedBy": "reviewer" }));
+    let mut review = Review { pages: vec![home, icon], ..Default::default() };
+
+    let bundle = export(&review);
+    let item = &bundle.json["pages"][0]["items"][0];
+    assert_eq!(item["reference"], json!({ "page": "icon", "image": "pages/icon/original.png" }));
+    assert!(bundle.files.contains_key("pages/icon/original.png"), "the image it points at is in the bundle");
+
+    review.pages[1].removed = true;
+    let bundle = export(&review);
+    assert!(bundle.json["pages"][0]["items"][0].get("reference").is_none(), "no pointer to a page left out");
+}

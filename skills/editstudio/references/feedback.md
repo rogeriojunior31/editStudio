@@ -50,6 +50,8 @@ relative to it.
   this"), another app, or a bug they saw. It is always in `pages`, notes or not.
   Read it with its notes; it is not a page of yours to recapture, and it has no
   `url`.
+- An item's `reference` is an image the person attached to it: what they mean
+  ("like this"). Open `reference.image`; the page holding it is in `pages`.
 - `hidden`: areas the person pixelated to keep private data out. The blur is
   on purpose: not the design, nothing to fix. New screenshots of the page are
   pixelated there too.

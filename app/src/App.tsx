@@ -235,13 +235,15 @@ export function App() {
   // Screenshots the person brings in become pages after the one shown, and open.
   const pageRef = useRef(page);
   pageRef.current = page;
-  /** Adds a page; gives its id, so the next one can go after it. */
-  async function bring(call: () => Promise<{ project: Project; result?: { page?: { id: string } } }>): Promise<string | null> {
+  /** Adds a page; gives its id, so the next one can go after it. An image
+   *  attached to note n stays in the background: the person keeps working there. */
+  async function bring(call: () => Promise<{ project: Project; result?: { page?: { id: string } } }>, forNote?: number): Promise<string | null> {
     try {
       const r = await call();
       show(r.project);
       const id = r.result?.page?.id;
-      if (id) {
+      if (id && forNote !== undefined) flash(t("notes.attached", { n: forNote }));
+      else if (id) {
         setPageId(id);
         setSelected(null);
         flash(t("pages.added", { page: r.project.pages.find((p) => p.id === id)?.title ?? id }));
@@ -257,6 +259,20 @@ export function App() {
     let after = pageRef.current?.id ?? null;
     for (const path of paths) after = (await bring(() => api.addPageFile(path, after))) ?? after;
   }
+  const selectedRef = useRef(selected);
+  selectedRef.current = selected;
+  /** The note selected on the page shown, which a pasted image is attached to. */
+  const attachTarget = () => {
+    const p = pageRef.current;
+    const n = p?.notes.find((x) => x.id === selectedRef.current);
+    return p && n ? { page: p.id, note: n.id, n: n.n } : null;
+  };
+  async function attachImage(noteId: string) {
+    const n = page?.notes.find((x) => x.id === noteId);
+    if (!page || !n) return;
+    const picked = await openDialog({ multiple: false, title: t("notes.attach"), filters: [{ name: "Images", extensions: IMAGE_EXTENSIONS }] });
+    if (typeof picked === "string") await bring(() => api.addPageFile(picked, null, { page: page.id, note: noteId }), n.n);
+  }
   async function pickImages() {
     const picked = await openDialog({ multiple: true, title: t("pages.add"), filters: [{ name: "Images", extensions: IMAGE_EXTENSIONS }] });
     if (picked) await bringFiles(Array.isArray(picked) ? picked : [picked]);
@@ -270,7 +286,11 @@ export function App() {
       const file = Array.from(e.clipboardData?.items ?? []).find((i) => i.kind === "file" && i.type.startsWith("image/"))?.getAsFile();
       if (!file) return;
       e.preventDefault();
-      void file.arrayBuffer().then((b) => bring(() => api.addPageBytes(new Uint8Array(b), pageRef.current?.id ?? null)));
+      // With a note selected the image is what that note means ("like this"); else a page.
+      const to = attachTarget();
+      void file.arrayBuffer().then((b) =>
+        bring(() => api.addPageBytes(new Uint8Array(b), pageRef.current?.id ?? null, to ?? undefined), to?.n),
+      );
     };
     window.addEventListener("paste", paste);
     return () => window.removeEventListener("paste", paste);
@@ -498,6 +518,7 @@ export function App() {
         placeNote={placeNote}
         moveBlock={moveBlock}
         snapRect={snapRect}
+        referenceOf={(id) => project.pages.find((p) => p.id === id && !p.removed) ?? null}
         hideArea={async (rect) => {
           if (!(await run(api.hideArea(page.id, rect)))) flash(t("tool.hidden"));
         }}
@@ -518,6 +539,8 @@ export function App() {
           setSelected(n);
         }}
         onEdit={(id, comment, onPage) => run(api.editNote(onPage ? page.id : null, id, comment))}
+        onAttach={attachImage}
+        onDetach={(id) => run(api.detachImage(page.id, id))}
         onDelete={(id, onPage) => {
           run(api.removeNote(onPage ? page.id : null, id));
           if (id === selected) setSelected(null);
