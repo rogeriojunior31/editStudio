@@ -18,6 +18,8 @@ type Pending = {
   anchor: XY; // image coordinates the popover opens below
   above?: number; // image y it opens above when there is no room below
   label: string;
+  /** Putting this note somewhere else (answering whether it belongs to a moved block), not adding one. */
+  placing?: string;
   question?: { n: number | null };
   error?: string;
 };
@@ -31,6 +33,9 @@ type Mode =
   | { type: "draw"; points: XY[] }
   | { type: "drag"; from: Rect; start: XY; now: XY }
   | { type: "resize"; rect: Rect; handle: string; start: XY; now: XY }
+  // Dragging a note's number moves the note; a handle resizes a box or moves an arrow's end.
+  | { type: "pin"; id: string; start: XY; now: XY; sx: number; sy: number; moved: boolean }
+  | { type: "reshape"; id: string; handle: string; start: XY; now: XY }
   | { type: "divider" };
 
 type Props = {
@@ -42,6 +47,7 @@ type Props = {
   fitSignal: number;
   onSelect(id: string | null): void;
   addNote(note: NewNote, comment: string, ownership?: "child" | "standalone"): Promise<ApiError | null>;
+  placeNote(id: string, note: NewNote, ownership?: "child" | "standalone"): Promise<ApiError | null>;
   moveBlock(from: Rect, to: Rect): Promise<ApiError | null>;
   snapRect(rect: Rect): Promise<Rect | null>;
   /** Smart select is on: only its answers are offered while hovering. */
@@ -142,6 +148,48 @@ function lineStart(n: Note): XY | null {
   return null;
 }
 
+/** A note as the request that places it again; `null` for what is not placed this way (moves, page notes). */
+function asNewNote(n: Note): NewNote | null {
+  if (n.kind === "point" && n.at) return { kind: "point", at: n.at };
+  if (n.kind === "region" && n.rect) return { kind: "rect", rect: n.rect };
+  if (n.kind === "arrow" && n.from && n.to) return { kind: "arrow", from: n.from as XY, to: n.to };
+  if (n.kind === "stroke" && n.points) return { kind: "stroke", points: n.points.map(([x, y]) => ({ x, y })) };
+  return null;
+}
+
+/** The box around a note being placed. */
+function placedBounds(n: NewNote): Rect {
+  if (n.kind === "point") return { ...n.at, w: 1, h: 1 };
+  if (n.kind === "rect") return n.rect;
+  if (n.kind === "arrow") return boundsOf([n.from, n.to]);
+  if (n.kind === "stroke") return boundsOf(n.points);
+  return { x: 0, y: 0, w: 0, h: 0 };
+}
+
+/** A note moved by dx, dy, kept whole on the w x h page. */
+function shifted(n: NewNote, dx: number, dy: number, w: number, h: number): NewNote {
+  const b = placedBounds(n);
+  dx = Math.max(-b.x, Math.min(w - b.x - b.w, dx));
+  dy = Math.max(-b.y, Math.min(h - b.y - b.h, dy));
+  const by = (p: XY): XY => ({ x: p.x + dx, y: p.y + dy });
+  if (n.kind === "point") return { kind: "point", at: by(n.at) };
+  if (n.kind === "rect") return { kind: "rect", rect: { ...n.rect, x: n.rect.x + dx, y: n.rect.y + dy } };
+  if (n.kind === "arrow") return { kind: "arrow", from: by(n.from), to: by(n.to) };
+  if (n.kind === "stroke") return { kind: "stroke", points: n.points.map(by) };
+  return n;
+}
+
+/** How a note shows while it is being placed. */
+function withShape(n: Note, s: NewNote): Note {
+  if (s.kind === "point") return { ...n, at: s.at };
+  if (s.kind === "rect") return { ...n, rect: s.rect };
+  if (s.kind === "arrow") return { ...n, from: s.from, to: s.to, rect: boundsOf([s.from, s.to]) };
+  if (s.kind === "stroke") return { ...n, points: s.points.map((p) => [p.x, p.y] as [number, number]), rect: boundsOf(s.points) };
+  return n;
+}
+
+const ARROW_KEYS: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+
 /** Regions under a point, smallest first (the wheel steps outwards). */
 function levelsAt(regions: Region[], p: XY): Region[] {
   const out: Region[] = [];
@@ -199,6 +247,13 @@ export function Canvas(props: Props) {
   const asking = useRef(false);
   const wanted = useRef<{ key: string; id: string; at: XY } | null>(null);
   const editor = useRef<HTMLTextAreaElement>(null);
+  // Arrow keys nudge the selected note; the steps add up and are saved together once they stop.
+  const [nudge, setNudge] = useState<{ id: string; dx: number; dy: number } | null>(null);
+  const nudgeTimer = useRef<number | undefined>(undefined);
+  // A note just put somewhere else shows there until the project says so.
+  const [settling, setSettling] = useState<{ id: string; note: NewNote } | null>(null);
+  const latest = useRef({ props, nudge });
+  latest.current = { props, nudge };
 
   // Coming back to the window while writing a comment: keep writing it, rather
   // than have the next letters switch tools.
@@ -289,6 +344,7 @@ export function Canvas(props: Props) {
     setPending(null);
     setSelRect(null);
     setMode({ type: "idle" });
+    setNudge(null);
   }, [page.id]);
 
   useEffect(() => props.onZoom(Math.round(view.scale * page.pixelRatio * 100)), [view.scale, page.pixelRatio]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -300,6 +356,7 @@ export function Canvas(props: Props) {
         setPending(null);
         setSelRect(null);
         setMode({ type: "idle" });
+        latest.current.props.onSelect(null);
       }
     };
     const up = (e: KeyboardEvent) => e.code === "Space" && setSpace(false);
@@ -387,7 +444,9 @@ export function Canvas(props: Props) {
   async function submit(ownership?: "child" | "standalone") {
     if (!pending || busy) return;
     setBusy(true);
-    const error = await props.addNote(pending.note, comment, ownership);
+    const error = pending.placing
+      ? await props.placeNote(pending.placing, pending.note, ownership)
+      : await props.addNote(pending.note, comment, ownership);
     setBusy(false);
     if (!error) {
       setPending(null);
@@ -397,6 +456,63 @@ export function Canvas(props: Props) {
       const overlapping = page.notes.find((n) => n.kind === "move");
       setPending({ ...pending, question: { n: overlapping?.n ?? null }, error: undefined });
     } else setPending({ ...pending, error: error.message });
+  }
+
+  /** Saves a note's new place; asks first when it now half covers a moved block. */
+  async function place(id: string, note: NewNote) {
+    setSettling({ id, note });
+    const error = await latest.current.props.placeNote(id, note);
+    setSettling(null);
+    if (error?.code !== "parent_unconfirmed") return;
+    const n = latest.current.props.page.notes.find((x) => x.id === id);
+    const b = placedBounds(note);
+    const overlapping = latest.current.props.page.notes.find((x) => x.kind === "move");
+    setPending({ note, anchor: { x: b.x, y: b.y + b.h }, above: b.y, label: n ? t(`kind.${n.kind}`) : "", placing: id, question: { n: overlapping?.n ?? null } });
+  }
+
+  function commitNudge() {
+    const n = latest.current.nudge;
+    const { page } = latest.current.props;
+    const note = n && page.notes.find((x) => x.id === n.id);
+    const base = note ? asNewNote(note) : null;
+    if (!n || !base || (!n.dx && !n.dy)) return setNudge(null);
+    void place(n.id, shifted(base, n.dx, n.dy, page.size.w, page.size.h)).then(() =>
+      // Keys pressed while it was saving still count.
+      setNudge((prev) => {
+        if (!prev || prev.id !== n.id) return prev;
+        const left = { ...prev, dx: prev.dx - n.dx, dy: prev.dy - n.dy };
+        return left.dx || left.dy ? left : null;
+      }),
+    );
+  }
+
+  const selectedNote = page.notes.find((n) => n.id === props.selectedId);
+  const placeable = selectedNote && asNewNote(selectedNote) ? selectedNote.id : null;
+  useEffect(() => {
+    if (!placeable || pending) return;
+    const key = (e: KeyboardEvent) => {
+      const step = ARROW_KEYS[e.key];
+      const typing = e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement;
+      if (!step || typing || e.ctrlKey || e.metaKey || e.altKey) return;
+      e.preventDefault();
+      const k = e.shiftKey ? 10 : 1;
+      setNudge((prev) => {
+        const base = prev?.id === placeable ? prev : { id: placeable, dx: 0, dy: 0 };
+        return { ...base, dx: base.dx + step[0] * k, dy: base.dy + step[1] * k };
+      });
+      window.clearTimeout(nudgeTimer.current);
+      nudgeTimer.current = window.setTimeout(commitNudge, 400);
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [placeable, pending]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  function onReshapeDown(e: React.PointerEvent, id: string, handle: string) {
+    e.stopPropagation();
+    if (e.button !== 0) return;
+    host.current!.setPointerCapture(e.pointerId);
+    const p = toImage(e.clientX, e.clientY);
+    setMode({ type: "reshape", id, handle, start: p, now: p });
   }
 
   function onPointerDown(e: React.PointerEvent) {
@@ -470,7 +586,11 @@ export function Canvas(props: Props) {
       }
       case "drag":
       case "resize":
+      case "reshape":
         setMode({ ...mode, now: p });
+        break;
+      case "pin":
+        setMode({ ...mode, now: p, moved: mode.moved || Math.hypot(e.clientX - mode.sx, e.clientY - mode.sy) > DRAG_THRESHOLD });
         break;
       case "divider":
         setSplit(Math.max(0, Math.min(1, p.x / page.size.w)));
@@ -515,6 +635,9 @@ export function Canvas(props: Props) {
         const error = await props.moveBlock(m.from, to);
         setSelRect(error ? m.from : to);
       }
+    } else if (m.type === "pin" || m.type === "reshape") {
+      const before = page.notes.find((n) => n.id === m.id);
+      if (shaping && shaping.id === m.id && before && JSON.stringify(asNewNote(before)) !== JSON.stringify(shaping.note)) await place(m.id, shaping.note);
     } else if (m.type === "resize") {
       const to = resized(m.rect, m.handle, m.now.x - m.start.x, m.now.y - m.start.y);
       if (!same(to, m.rect)) {
@@ -563,6 +686,34 @@ export function Canvas(props: Props) {
         : mode.type === "resize"
           ? resized(mode.rect, mode.handle, mode.now.x - mode.start.x, mode.now.y - mode.start.y)
           : null;
+
+  // The note being put somewhere else, where it would go.
+  const shaping: { id: string; note: NewNote } | null = (() => {
+    const baseOf = (id: string) => {
+      const n = page.notes.find((x) => x.id === id);
+      return n ? asNewNote(n) : null;
+    };
+    if (mode.type === "pin" && mode.moved) {
+      const b = baseOf(mode.id);
+      return b && { id: mode.id, note: shifted(b, mode.now.x - mode.start.x, mode.now.y - mode.start.y, page.size.w, page.size.h) };
+    }
+    if (mode.type === "reshape") {
+      const b = baseOf(mode.id);
+      if (b?.kind === "rect") {
+        const r = clipRect(resized(b.rect, mode.handle, mode.now.x - mode.start.x, mode.now.y - mode.start.y), page.size.w, page.size.h);
+        return { id: mode.id, note: { kind: "rect", rect: r } };
+      }
+      if (b?.kind === "arrow") return { id: mode.id, note: mode.handle === "from" ? { ...b, from: clampIn(mode.now) } : { ...b, to: clampIn(mode.now) } };
+      return null;
+    }
+    if (nudge) {
+      const b = baseOf(nudge.id);
+      return b && { id: nudge.id, note: shifted(b, nudge.dx, nudge.dy, page.size.w, page.size.h) };
+    }
+    return settling;
+  })();
+  const shown = shaping ? visibleNotes.map((n) => (n.id === shaping.id ? withShape(n, shaping.note) : n)) : visibleNotes;
+  const sel = placeable && !pending && tool !== "move" && compare !== "slider" ? shown.find((n) => n.id === placeable) : undefined;
 
   const popoverAt = pending
     ? {
@@ -652,7 +803,7 @@ export function Canvas(props: Props) {
               <path d="M0,0 L10,5 L0,10 z" fill="var(--accent)" />
             </marker>
           </defs>
-          {visibleNotes.map((n) =>
+          {shown.map((n) =>
             n.kind === "arrow" && n.from && n.to ? (
               arrowLine(n.id, n.from as XY, n.to, n.id === selected)
             ) : n.kind === "stroke" && n.points ? (
@@ -714,7 +865,7 @@ export function Canvas(props: Props) {
             );
           })}
 
-        {visibleNotes.map((n) => {
+        {shown.map((n) => {
           const at = pinAt(n);
           if (!at) return null;
           return (
@@ -724,9 +875,16 @@ export function Canvas(props: Props) {
               style={{ left: at.x, top: at.y }}
               aria-selected={n.id === selected}
               aria-label={`${t(`kind.${n.kind}`)} ${n.n}`}
+              data-placeable={!!asNewNote(n) || undefined}
+              data-dragging={(mode.type === "pin" && mode.id === n.id && mode.moved) || undefined}
               onPointerDown={(e) => {
                 e.stopPropagation();
                 props.onSelect(n.id);
+                // Dragging the number puts the note somewhere else.
+                if (e.button !== 0 || pending || !asNewNote(n)) return;
+                host.current!.setPointerCapture(e.pointerId);
+                const p = toImage(e.clientX, e.clientY);
+                setMode({ type: "pin", id: n.id, start: p, now: p, sx: e.clientX, sy: e.clientY, moved: false });
               }}
               onPointerEnter={() => setHoverPin(n.id)}
               onPointerLeave={() => setHoverPin((h) => (h === n.id ? null : h))}
@@ -735,6 +893,17 @@ export function Canvas(props: Props) {
             </button>
           );
         })}
+
+        {sel?.kind === "region" && sel.rect && mode.type !== "pin" &&
+          HANDLES.map((h) => {
+            const p = handlePoint(sel.rect!, h);
+            return <div key={h} className="handle note" style={{ left: sx(p.x), top: sy(p.y), cursor: `${h}-resize` }} onPointerDown={(e) => onReshapeDown(e, sel.id, h)} />;
+          })}
+        {sel?.kind === "arrow" && sel.from && sel.to && mode.type !== "pin" &&
+          (["from", "to"] as const).map((h) => {
+            const p = h === "from" ? (sel.from as XY) : sel.to!;
+            return <div key={h} className="handle note" style={{ left: sx(p.x + 0.5), top: sy(p.y + 0.5), cursor: "move" }} onPointerDown={(e) => onReshapeDown(e, sel.id, h)} />;
+          })}
 
         {previous && compare === "side" &&
           previous.notes.map((n) => {
@@ -775,7 +944,7 @@ export function Canvas(props: Props) {
         {pending && popoverAt && (
           <div className="popover" style={popoverAt} onPointerDown={(e) => e.stopPropagation()}>
             <div className="popover-head">
-              <span className="pin">{page.notes.length + 1}</span>
+              <span className="pin">{pending.placing ? (page.notes.find((n) => n.id === pending.placing)?.n ?? "?") : page.notes.length + 1}</span>
               {pending.label}
             </div>
             {pending.question ? (
@@ -883,7 +1052,7 @@ export function Canvas(props: Props) {
         </div>
       )}
 
-      {!pending && <div className="hint">{compare === "slider" ? t("compare.sliderHint") : t(hint[tool])}</div>}
+      {!pending && <div className="hint">{compare === "slider" ? t("compare.sliderHint") : sel ? t("notes.placeHint") : t(hint[tool])}</div>}
     </div>
   );
 }

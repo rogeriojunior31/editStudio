@@ -15,6 +15,7 @@ const en = {
   "tool.regionHint": "Click a region to comment · Wheel: bigger or smaller region · Drag around something to select just it (Alt: exact box)",
   "tool.pointHint": "Click to drop a point",
   "tool.boxHint": "Drag to draw a box",
+  "notes.placeHint": "Drag the note's number to move it · Arrow keys nudge it, Shift for 10 px · Esc to stop",
   "tool.moveHint": "Drag a block to move it · Drag a handle to resize · Wheel: bigger or smaller block",
   "pages.title": "Pages",
   "pages.remove": "Remove from review",

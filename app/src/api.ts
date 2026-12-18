@@ -97,6 +97,8 @@ export const api = {
   poll: () => invoke<{ reloaded: boolean; project: Project; smart: Smart }>("poll"),
   addNote: (page: string | null, note: NewNote, comment: string, ownership?: "child" | "standalone") =>
     invoke<Edit>("add_note", { page, note, comment, ownership: ownership ?? null }),
+  placeNote: (page: string, id: string, note: NewNote, ownership?: "child" | "standalone") =>
+    invoke<Edit>("place_note", { page, id, note, ownership: ownership ?? null }),
   editNote: (page: string | null, id: string, comment: string) => invoke<Edit>("edit_note", { page, id, comment }),
   removeNote: (page: string | null, id: string) => invoke<Edit>("remove_note", { page, id }),
   setPageRemoved: (page: string, removed: boolean) => invoke<Edit>("set_page_removed", { page, removed }),

@@ -715,6 +715,15 @@ button.page-url:hover .page-url-open {
   cursor: pointer;
   box-shadow: var(--shadow);
 }
+.canvas-pin[data-placeable="true"][aria-selected="true"] {
+  cursor: grab;
+}
+.canvas-pin[data-dragging="true"] {
+  cursor: grabbing;
+}
+.handle.note {
+  border-color: var(--accent);
+}
 .canvas-pin[aria-selected="true"] {
   outline: 2px solid #fff;
   outline-offset: 1px;

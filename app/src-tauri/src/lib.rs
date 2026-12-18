@@ -306,29 +306,50 @@ enum NewNote {
     Review,
 }
 
-#[tauri::command]
-fn add_note(state: State<AppState>, page: Option<String>, note: NewNote, comment: String, ownership: Option<String>) -> Reply {
-    let ownership = match ownership.as_deref() {
+fn ownership(answer: Option<&str>) -> Ownership {
+    match answer {
         Some("child") => Ownership::Child,
         Some("standalone") => Ownership::Standalone,
         _ => Ownership::Ask,
-    };
-    edit(&state, |r| {
-        let spot = match &note {
-            NewNote::Point { at } => Some(Spot::Point(Point::new(at.x, at.y))),
-            NewNote::Rect { rect, picked } => Some(match picked.as_deref() {
+    }
+}
+
+impl NewNote {
+    /// Where on the page; `None` for a note about the whole review.
+    fn spot(&self) -> Option<Spot> {
+        Some(match self {
+            NewNote::Point { at } => Spot::Point(Point::new(at.x, at.y)),
+            NewNote::Rect { rect, picked } => match picked.as_deref() {
                 Some("object") => Spot::Picked(rect.rect(), Picked::Object),
                 Some("snapped") => Spot::Picked(rect.rect(), Picked::Snapped),
                 _ => Spot::Rect(rect.rect()),
-            }),
-            NewNote::Region { at, level } => Some(Spot::RegionAt(Point::new(at.x, at.y), *level)),
-            NewNote::Arrow { from, to } => Some(Spot::Arrow(Point::new(from.x, from.y), Point::new(to.x, to.y))),
-            NewNote::Stroke { points } => Some(Spot::Stroke(points.iter().map(|p| Point::new(p.x, p.y)).collect())),
-            NewNote::Page => Some(Spot::WholePage),
-            NewNote::Review => None,
-        };
+            },
+            NewNote::Region { at, level } => Spot::RegionAt(Point::new(at.x, at.y), *level),
+            NewNote::Arrow { from, to } => Spot::Arrow(Point::new(from.x, from.y), Point::new(to.x, to.y)),
+            NewNote::Stroke { points } => Spot::Stroke(points.iter().map(|p| Point::new(p.x, p.y)).collect()),
+            NewNote::Page => Spot::WholePage,
+            NewNote::Review => return None,
+        })
+    }
+}
+
+#[tauri::command]
+fn add_note(state: State<AppState>, page: Option<String>, note: NewNote, comment: String, ownership: Option<String>) -> Reply {
+    let ownership = self::ownership(ownership.as_deref());
+    edit(&state, |r| {
+        let spot = note.spot();
         let page = if spot.is_some() { page.as_deref() } else { None };
         notes::add(r, page, spot, &comment, ownership)
+    })
+}
+
+/// Puts a note somewhere else on its page, or reshapes it, keeping its words.
+#[tauri::command]
+fn place_note(state: State<AppState>, page: String, id: String, note: NewNote, ownership: Option<String>) -> Reply {
+    let ownership = self::ownership(ownership.as_deref());
+    edit(&state, |r| match note.spot() {
+        Some(spot) => notes::place_note(r, Some(&page), &id, spot, ownership),
+        None => Err(editstudio_cli::out::Failure::invalid("a review note has no place on a page")),
     })
 }
 
@@ -560,6 +581,7 @@ pub fn run() {
             open_project,
             poll,
             add_note,
+            place_note,
             edit_note,
             remove_note,
             set_page_removed,

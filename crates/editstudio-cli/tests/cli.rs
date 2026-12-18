@@ -302,6 +302,56 @@ fn annotate_and_move_from_the_command_line() {
 }
 
 #[test]
+fn a_note_can_be_put_somewhere_else_and_keeps_its_words() {
+    let dir = Dir::new("place");
+    let home = dir.path("home.png");
+    screenshot(&home, 30);
+    let p = dir.path("p");
+    assert_eq!(run(&[&"new", &p, &"--page", &home]).0, 0);
+    let add = |args: &[&dyn AsRef<std::ffi::OsStr>]| {
+        let mut all: Vec<&dyn AsRef<std::ffi::OsStr>> = vec![&"note", &"add", &p];
+        all.extend_from_slice(args);
+        let (code, out) = run(&all);
+        assert_eq!(code, 0, "{out}");
+        out["note"]["id"].as_str().unwrap().to_owned()
+    };
+    let place = |id: &str, args: &[&dyn AsRef<std::ffi::OsStr>]| {
+        let mut all: Vec<&dyn AsRef<std::ffi::OsStr>> = vec![&"note", &"place", &p, &id];
+        all.extend_from_slice(args);
+        run(&all)
+    };
+
+    let point = add(&[&"--at", &"10,150", &"--comment", &"Spacing"]);
+    let (code, out) = place(&point, &[&"--at", &"12,150"]);
+    assert_eq!(
+        (code, &out["note"]["at"], out["note"]["comment"].as_str()),
+        (0, &serde_json::json!({ "x": 12, "y": 150 }), Some("Spacing"))
+    );
+
+    // A detected region moved by hand is no longer that region.
+    let region = add(&[&"--region-at", &"50,40", &"--comment", &"Bluer"]);
+    let (code, out) = place(&region, &[&"--rect", &"22,24,120,40"]);
+    assert_eq!(
+        (code, &out["note"]["rect"], out["note"].get("label")),
+        (0, &serde_json::json!({ "x": 22, "y": 24, "w": 120, "h": 40 }), None)
+    );
+
+    // A note keeps its kind, and stays on the page.
+    assert_eq!(place(&point, &[&"--rect", &"1,1,10,10"]).0, 2);
+    assert_eq!(place(&point, &[&"--at", &"999,5"]).0, 2);
+
+    // Moves are changed with `move`; a box pushed half over a moved block asks whose it is.
+    let (code, out) = run(&[&"move", &p, &"--from", &"20,100,120,40", &"--by", &"100,0"]);
+    assert_eq!(code, 0, "{out}");
+    let mv = out["note"]["id"].as_str().unwrap().to_owned();
+    assert_eq!(place(&mv, &[&"--rect", &"1,1,10,10"]).0, 2);
+    let (code, out) = place(&region, &[&"--rect", &"100,90,80,40"]);
+    assert_eq!((code, out["error"]["code"].as_str()), (2, Some("parent_unconfirmed")));
+    let (code, out) = place(&region, &[&"--rect", &"100,90,80,40", &"--child"]);
+    assert_eq!((code, out["note"]["parent"]["state"].as_str()), (0, Some("child")));
+}
+
+#[test]
 fn an_abandoned_session_is_taken_over() {
     let dir = Dir::new("abandoned");
     let shot = dir.path("home.png");

@@ -224,6 +224,7 @@ export function App() {
 
   const addNote = (note: NewNote, comment: string, ownership?: "child" | "standalone") =>
     run(api.addNote(page?.id ?? null, note, comment, ownership));
+  const placeNote = (id: string, note: NewNote, ownership?: "child" | "standalone") => run(api.placeNote(page!.id, id, note, ownership));
   const moveBlock = (from: Rect, to: Rect) => run(api.moveBlock(page!.id, from, to));
   const snapRect = (rect: Rect) => api.snapRect(page!.id, rect).catch(() => null);
 
@@ -420,6 +421,7 @@ export function App() {
         fitSignal={fitSignal}
         onSelect={setSelected}
         addNote={addNote}
+        placeNote={placeNote}
         moveBlock={moveBlock}
         snapRect={snapRect}
         smartReady={smart.state === "ready"}

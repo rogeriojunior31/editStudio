@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { FileText, Layers, MessageSquarePlus, Trash2 } from "lucide-react";
 import type { ApiError, Note, Page, Project } from "./api";
 import { t, type Key } from "./i18n";
@@ -15,13 +15,13 @@ type Props = {
   onAdd(kind: "page" | "review", comment: string): Promise<ApiError | null>;
 };
 
-function Editor(props: { initial: string; placeholder: string; optional?: boolean; onSave(text: string): void; onCancel(): void }) {
+function Editor(props: { initial: string; placeholder: string; optional?: boolean; focus?: boolean; onSave(text: string): void; onCancel(): void }) {
   const [text, setText] = useState(props.initial);
   return (
     <div onClick={(e) => e.stopPropagation()}>
       <textarea
         className="editor"
-        autoFocus
+        autoFocus={props.focus ?? true}
         value={text}
         placeholder={props.placeholder}
         onChange={(e) => setText(e.target.value)}
@@ -66,9 +66,17 @@ function issueText(issue: NonNullable<ApiError["issues"]>[number], project: Proj
 export function NotesPanel(props: Props) {
   const { page, project, selectedId } = props;
   const [editing, setEditing] = useState<string | null>(null);
+  // Opened by clicking the note here: write at once. Selected on the canvas: the
+  // keys stay with the canvas (arrows nudge the note) until the text is clicked.
+  const [typing, setTyping] = useState(false);
   const [adding, setAdding] = useState<"page" | "review" | null>(null);
 
-  useEffect(() => setEditing(selectedId), [selectedId]);
+  const fromPanel = useRef(false);
+  useEffect(() => {
+    setEditing(selectedId);
+    setTyping(fromPanel.current);
+    fromPanel.current = false;
+  }, [selectedId]);
 
   // Detector labels ("Color region", "Manual region") are for agents; people see the kind.
   const kindLabel = (n: Note) => t(`kind.${n.kind}`);
@@ -99,8 +107,10 @@ export function NotesPanel(props: Props) {
             aria-selected={n.id === selectedId}
             onClick={(e) => {
               e.stopPropagation();
+              fromPanel.current = true;
               props.onSelect(n.id);
               setEditing(n.id);
+              setTyping(true);
             }}
           >
             <span className={`pin${n.kind === "move" ? " move" : n.kind === "page" ? " page" : ""}`}>{n.n}</span>
@@ -112,6 +122,8 @@ export function NotesPanel(props: Props) {
               </div>
               {editing === n.id ? (
                 <Editor
+                  key={`${n.id}${typing}`}
+                  focus={typing}
                   initial={n.comment ?? ""}
                   optional={n.kind === "move"}
                   placeholder={n.kind === "move" ? t("notes.movePlaceholder") : t("notes.placeholder")}

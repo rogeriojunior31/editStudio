@@ -433,6 +433,30 @@ enum NoteCommand {
         #[arg(long)]
         comment: String,
     },
+    /// Put a note somewhere else, or reshape it, keeping its words: a point moves (--at), a box
+    /// moves or resizes (--rect), an arrow's ends move (--arrow), a line moves (--stroke).
+    /// A note keeps its kind; moves are changed with `move`.
+    #[command(group(ArgGroup::new("spot").required(true).args(["at", "rect", "arrow", "stroke"])))]
+    Place {
+        project: PathBuf,
+        id: String,
+        #[command(flatten)]
+        page: PageArg,
+        #[arg(long, value_name = "X,Y", value_parser = parse_point)]
+        at: Option<Point>,
+        #[arg(long, value_name = "X,Y,W,H", value_parser = parse_rect)]
+        rect: Option<Rect>,
+        #[arg(long, value_name = "X1,Y1,X2,Y2", value_parser = parse_arrow)]
+        arrow: Option<(Point, Point)>,
+        #[arg(long, value_name = "X,Y;X,Y;...", value_parser = parse_stroke)]
+        stroke: Option<StrokeArg>,
+        /// The box belongs to the moved block it now overlaps.
+        #[arg(long, conflicts_with = "standalone")]
+        child: bool,
+        /// The box is separate from the moved block it now overlaps.
+        #[arg(long)]
+        standalone: bool,
+    },
     /// Delete a note. Deleting a move puts the block back.
     Remove {
         project: PathBuf,
@@ -743,6 +767,21 @@ fn run_note(command: NoteCommand) -> (String, Outcome) {
         }
         N::List { project, page } => ("note list", notes::list(&project, page.page.as_deref())),
         N::Edit { project, id, page, comment } => ("note edit", change(&project, |r| notes::edit(r, page.page.as_deref(), &id, &comment))),
+        N::Place { project, id, page, at, rect, arrow, stroke, child, standalone } => {
+            let spot = match (at, rect, arrow, stroke) {
+                (Some(p), ..) => notes::Spot::Point(p),
+                (_, Some(r), ..) => notes::Spot::Rect(r),
+                (_, _, Some((from, to)), _) => notes::Spot::Arrow(from, to),
+                (_, _, _, Some(StrokeArg(points))) => notes::Spot::Stroke(points),
+                _ => unreachable!("clap requires one"),
+            };
+            let ownership = match (child, standalone) {
+                (true, _) => notes::Ownership::Child,
+                (_, true) => notes::Ownership::Standalone,
+                _ => notes::Ownership::Ask,
+            };
+            ("note place", change(&project, |r| notes::place_note(r, page.page.as_deref(), &id, spot, ownership)))
+        }
         N::Remove { project, id, page } => ("note remove", change(&project, |r| notes::remove(r, page.page.as_deref(), &id))),
     };
     (name.to_owned(), result)

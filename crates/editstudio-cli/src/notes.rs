@@ -94,6 +94,75 @@ fn region_at(page: &Page, at: Point, level: usize) -> Result<(Rect, Target), Fai
         .ok_or_else(|| Failure::invalid(format!("only {} regions at that point", options.len())).with("levels", levels))
 }
 
+/// The shape a note takes at `spot` on the page, and what it points at.
+fn place(page: &Page, spot: Spot) -> Result<(Shape, Target), Failure> {
+    let area = canvas(page);
+    Ok(match spot {
+        Spot::Point(at) => {
+            if !area.contains(at) {
+                return Err(Failure::invalid(format!("{},{} is outside the {}x{} page", at.x, at.y, area.w, area.h)));
+            }
+            (Shape::Point { at }, Target::manual())
+        }
+        Spot::Rect(rect) => {
+            let clipped = rect.intersect(&area);
+            if clipped.is_empty() {
+                return Err(Failure::invalid(format!("the rectangle is outside the {}x{} page", area.w, area.h)));
+            }
+            (Shape::Rect { rect: clipped }, Target::manual())
+        }
+        Spot::RegionAt(at, level) => {
+            let (rect, target) = region_at(page, at, level)?;
+            (Shape::Rect { rect }, target)
+        }
+        Spot::Picked(rect, how) => {
+            let clipped = rect.intersect(&area);
+            if clipped.is_empty() {
+                return Err(Failure::invalid(format!("the rectangle is outside the {}x{} page", area.w, area.h)));
+            }
+            (Shape::Rect { rect: clipped }, picked_target(page, clipped, how))
+        }
+        Spot::WholePage => (Shape::Global, Target::manual()),
+        Spot::Arrow(from, to) => {
+            if !area.contains(from) || !area.contains(to) {
+                return Err(Failure::invalid(format!("the arrow leaves the {}x{} page", area.w, area.h)));
+            }
+            if from == to {
+                return Err(Failure::invalid("the arrow starts and ends on the same pixel"));
+            }
+            (Shape::Arrow { from, to }, Target::manual())
+        }
+        Spot::Stroke(points) => {
+            let points = simplify_stroke(&points, area);
+            if points.len() < 2 {
+                return Err(Failure::invalid("a stroke needs at least two points on the page"));
+            }
+            (Shape::Stroke { points }, Target::manual())
+        }
+    })
+}
+
+/// Settles whether a box belongs to the moved block it overlaps.
+fn own(note: &mut Note, layout: Option<&editstudio_core::layout::LayoutState>, ownership: Ownership) -> Result<(), Failure> {
+    note.parent = None;
+    let Shape::Rect { rect } = note.shape else { return Ok(()) };
+    match (classify_parent(rect, layout), ownership) {
+        (Some(link), Ownership::Child) => note.parent = Some(ParentLink { state: ParentState::Child, ..link }),
+        (Some(link), Ownership::Ask) if link.state == ParentState::Child => note.parent = Some(link),
+        (Some(_), Ownership::Ask) => {
+            return Err(Failure::new(
+                "parent_unconfirmed",
+                2,
+                "the box partly overlaps a moved block: pass --child if it belongs to that block, or --standalone",
+            ))
+        }
+        (Some(_), Ownership::Standalone) => {}
+        (None, Ownership::Child) => return Err(Failure::invalid("--child: the box overlaps no moved block")),
+        (None, _) => {}
+    }
+    Ok(())
+}
+
 /// What a region picked in the window is: the detected region (or moved
 /// block) with exactly those bounds when there is one, else smart select's
 /// object or a snapped box.
@@ -274,68 +343,9 @@ pub fn add(review: &mut Review, page: Option<&str>, spot: Option<Spot>, text: &s
     let index = page_index(review, page)?;
     let page = &mut review.pages[index];
     let text = comment(text, true)?;
-    let area = canvas(page);
-    let (shape, target) = match spot {
-        Spot::Point(at) => {
-            if !area.contains(at) {
-                return Err(Failure::invalid(format!("{},{} is outside the {}x{} page", at.x, at.y, area.w, area.h)));
-            }
-            (Shape::Point { at }, Target::manual())
-        }
-        Spot::Rect(rect) => {
-            let clipped = rect.intersect(&area);
-            if clipped.is_empty() {
-                return Err(Failure::invalid(format!("the rectangle is outside the {}x{} page", area.w, area.h)));
-            }
-            (Shape::Rect { rect: clipped }, Target::manual())
-        }
-        Spot::RegionAt(at, level) => {
-            let (rect, target) = region_at(page, at, level)?;
-            (Shape::Rect { rect }, target)
-        }
-        Spot::Picked(rect, how) => {
-            let clipped = rect.intersect(&area);
-            if clipped.is_empty() {
-                return Err(Failure::invalid(format!("the rectangle is outside the {}x{} page", area.w, area.h)));
-            }
-            (Shape::Rect { rect: clipped }, picked_target(page, clipped, how))
-        }
-        Spot::WholePage => (Shape::Global, Target::manual()),
-        Spot::Arrow(from, to) => {
-            if !area.contains(from) || !area.contains(to) {
-                return Err(Failure::invalid(format!("the arrow leaves the {}x{} page", area.w, area.h)));
-            }
-            if from == to {
-                return Err(Failure::invalid("the arrow starts and ends on the same pixel"));
-            }
-            (Shape::Arrow { from, to }, Target::manual())
-        }
-        Spot::Stroke(points) => {
-            let points = simplify_stroke(&points, area);
-            if points.len() < 2 {
-                return Err(Failure::invalid("a stroke needs at least two points on the page"));
-            }
-            (Shape::Stroke { points }, Target::manual())
-        }
-    };
-    let rect_shape = if let Shape::Rect { rect } = shape { Some(rect) } else { None };
+    let (shape, target) = place(page, spot)?;
     let mut note = Note { target, ..Note::new(shape, text) };
-    if let Some(rect) = rect_shape {
-        match (classify_parent(rect, page.layout.as_ref()), ownership) {
-            (Some(link), Ownership::Child) => note.parent = Some(ParentLink { state: ParentState::Child, ..link }),
-            (Some(link), Ownership::Ask) if link.state == ParentState::Child => note.parent = Some(link),
-            (Some(_), Ownership::Ask) => {
-                return Err(Failure::new(
-                    "parent_unconfirmed",
-                    2,
-                    "the box partly overlaps a moved block: pass --child if it belongs to that block, or --standalone",
-                ))
-            }
-            (Some(_), Ownership::Standalone) => {}
-            (None, Ownership::Child) => return Err(Failure::invalid("--child: the box overlaps no moved block")),
-            (None, _) => {}
-        }
-    }
+    own(&mut note, page.layout.as_ref(), ownership)?;
     let id = note.id.clone();
     page.notes.push(note);
     normalize_note_parents(&mut page.notes, page.layout.as_ref());
@@ -377,6 +387,40 @@ pub fn edit(review: &mut Review, page: Option<&str>, id: &str, text: &str) -> Ou
     note.updated_at = editstudio_core::note::timestamp();
     let listed = note_json(&review.pages[p], i);
     let page_id = review.pages[p].id.clone();
+    Ok(json!({ "page": page_id, "note": listed }))
+}
+
+/// Puts a note somewhere else on its page, or reshapes it: a point moves, a
+/// box moves or resizes, an arrow's ends move, a line moves. Its words stay;
+/// it keeps its kind. Moves are changed with `move_block`.
+pub fn place_note(review: &mut Review, page: Option<&str>, id: &str, spot: Spot, ownership: Ownership) -> Outcome {
+    let (p, i) = find_note(review, page, id)?;
+    let page = &mut review.pages[p];
+    let note = &page.notes[i];
+    if note.movement_source.is_some() {
+        return Err(Failure::invalid("a move is changed with `move`"));
+    }
+    let same_kind = matches!(
+        (&note.shape, &spot),
+        (Shape::Point { .. }, Spot::Point(_))
+            | (Shape::Rect { .. }, Spot::Rect(_) | Spot::Picked(..) | Spot::RegionAt(..))
+            | (Shape::Arrow { .. }, Spot::Arrow(..))
+            | (Shape::Stroke { .. }, Spot::Stroke(_))
+    );
+    if !same_kind {
+        return Err(Failure::invalid("a note keeps its kind: a point stays a point, a box a box, an arrow an arrow, a line a line"));
+    }
+    let (shape, target) = place(page, spot)?;
+    let mut placed = Note { shape, target, ..note.clone() };
+    own(&mut placed, page.layout.as_ref(), ownership)?;
+    placed.updated_at = editstudio_core::note::timestamp();
+    let id = placed.id.clone();
+    page.notes[i] = placed;
+    // Grouping children under their move can reorder the list: find it again.
+    normalize_note_parents(&mut page.notes, page.layout.as_ref());
+    let position = page.notes.iter().position(|n| n.id == id).expect("just placed");
+    let listed = note_json(page, position);
+    let page_id = page.id.clone();
     Ok(json!({ "page": page_id, "note": listed }))
 }
 
