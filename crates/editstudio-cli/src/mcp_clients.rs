@@ -287,7 +287,7 @@ impl Doc {
 }
 
 /// Write beside the file and rename over it, so a client never reads half a config.
-fn write(file: &Path, text: &str) -> Result<(), String> {
+pub(crate) fn write(file: &Path, text: &str) -> Result<(), String> {
     let temp = file.with_extension("editstudio-tmp");
     std::fs::write(&temp, text).and_then(|()| std::fs::rename(&temp, file)).map_err(|e| {
         let _ = std::fs::remove_file(&temp);

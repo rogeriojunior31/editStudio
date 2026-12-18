@@ -52,7 +52,7 @@ agente: lê round-1/feedback.json e muda o código
 agente: editstudio recapture review                   ← mesmas URLs, mesmos aparelhos: próxima rodada
 ```
 
-A [skill do agente](skills/editstudio/SKILL.md) ensina o Claude Code (ou qualquer agente que rode comandos no terminal) a fazer isso sozinho. Você diz *"me deixa revisar o dashboard antes de entregar"*; o agente captura, abre a revisão e aplica o que você marcou.
+A [skill do agente](skills/editstudio/SKILL.md) ensina o Claude Code, o Codex e o Antigravity (ou qualquer agente que rode comandos no terminal) a fazer isso sozinho. Você diz *"me deixa revisar o dashboard antes de entregar"*; o agente captura, abre a revisão e aplica o que você marcou.
 
 ## Recursos
 
@@ -155,7 +155,7 @@ irm https://github.com/rogeriojunior31/editStudio/releases/latest/download/insta
 
 Ela baixa o instalador mais recente, confere o SHA-256 e instala sem perguntas, como descrito abaixo; o `editstudio` já funciona naquele terminal. Para escolher versão ou pasta, defina antes `$env:EDITSTUDIO_VERSION` ou `$env:EDITSTUDIO_DIR`. Como todo script baixado da web, dá para [ler antes](scripts/get.ps1).
 
-**Instalador.** Baixe `editStudio-<versão>-windows-x64-setup.exe` em [Releases](../../releases/latest) e execute. Não precisa de administrador. Ele instala o app de revisão e o comando `editstudio` para o seu usuário, coloca o comando no PATH, instala a skill do Claude Code, adiciona o [servidor MCP](#outros-agentes-mcp) aos outros agentes que você tem instalados e adiciona o editStudio ao menu Iniciar. Para desinstalar, vá em *Configurações → Aplicativos*, o que desfaz tudo isso. Depois, num terminal novo: `editstudio doctor`.
+**Instalador.** Baixe `editStudio-<versão>-windows-x64-setup.exe` em [Releases](../../releases/latest) e execute. Não precisa de administrador. Ele instala o app de revisão e o comando `editstudio` para o seu usuário, coloca o comando no PATH, instala a skill do agente para Claude Code, Codex e Antigravity, adiciona o [servidor MCP](#outros-agentes-mcp) aos outros agentes que você tem instalados e adiciona o editStudio ao menu Iniciar. Para desinstalar, vá em *Configurações → Aplicativos*, o que desfaz tudo isso. Depois, num terminal novo: `editstudio doctor`.
 
 Os executáveis ainda não são assinados, então o SmartScreen do Windows pode avisar na primeira vez (*Mais informações → Executar assim mesmo*). O arquivo `.sha256` ao lado de cada download serve para conferir.
 
@@ -188,7 +188,9 @@ scripts\install.ps1
 Isso instala:
 - o comando `editstudio`;
 - o app de revisão ao lado dele;
-- a skill do Claude Code (`~/.claude/skills/editstudio`).
+- a skill do agente para o Claude Code (`~/.claude/skills/editstudio`) e, na pasta do padrão [Agent Skills](https://agentskills.io) `~/.agents/skills`, que o Codex e o Antigravity (CLI e app desktop) leem, quando um deles está instalado.
+
+> **Codex:** desde a 0.176 o Codex mostra ao modelo só o nome das skills, então raramente usa uma sozinho. O `editstudio setup` pergunta se pode mostrar as descrições (`omit_skill_descriptions = false` em `[features]` no `~/.codex/config.toml`; vale para todas as suas skills). Rode `editstudio setup --codex-skill-descriptions` para fazer sem perguntar, ou cite `$editstudio` no pedido.
 
 Depois roda `editstudio doctor` para conferir tudo. Para outro agente, use o [servidor MCP](#outros-agentes-mcp), copie `skills/editstudio` para onde ele procura skills, ou aponte para [docs/AGENT-CLI.md](docs/AGENT-CLI.md).
 

@@ -52,4 +52,7 @@ the sandbox.
 
 `editstudio doctor` reports the version, the review app (`ui`), the browser for
 web pages, screen capture, the skill and MCP registrations, and `problems`.
+When a problem says Codex lists skills by name only, ask the person before
+running `editstudio setup --codex-skill-descriptions`: it changes their Codex
+config for all their skills.
 `editstudio --version` prints the version alone.

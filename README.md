@@ -190,6 +190,8 @@ This installs:
 - the review app beside it;
 - the agent skill for Claude Code (`~/.claude/skills/editstudio`), and in the [Agent Skills](https://agentskills.io) user folder `~/.agents/skills`, which Codex and Antigravity (CLI and desktop app) read, when one of them is installed.
 
+> **Codex:** since 0.176 Codex shows its model only the names of skills, so it rarely uses one on its own. `editstudio setup` asks whether to show it their descriptions (`omit_skill_descriptions = false` under `[features]` in `~/.codex/config.toml`; it applies to all your skills). Run `editstudio setup --codex-skill-descriptions` to do it without asking, or mention `$editstudio` in your prompt instead.
+
 Then it runs `editstudio doctor` to check everything. For another agent, use the [MCP server](#other-agents-mcp), copy `skills/editstudio` to wherever it looks for skills, or point it at [docs/AGENT-CLI.md](docs/AGENT-CLI.md).
 
 Or let your agent do it. Paste this into Claude Code, Codex or any agent with a terminal:

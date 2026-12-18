@@ -366,6 +366,14 @@ enum Command {
         /// Leave the MCP clients' config alone (Claude Desktop, Cursor, Windsurf, VS Code, Codex).
         #[arg(long)]
         no_mcp: bool,
+        /// Let Codex show skill descriptions to its model (omit_skill_descriptions = false
+        /// under [features] in ~/.codex/config.toml), so it uses the skill on its own.
+        /// Without it, setup asks when run in a terminal.
+        #[arg(long, conflicts_with = "no_codex_skill_descriptions")]
+        codex_skill_descriptions: bool,
+        /// Leave Codex's skill descriptions setting alone, without asking.
+        #[arg(long)]
+        no_codex_skill_descriptions: bool,
     },
     /// Serve the Model Context Protocol over stdin/stdout, for agents that use MCP tools
     /// (Claude Desktop, Cursor, VS Code, Codex...): start_review, wait_for_feedback, next_round...
@@ -729,7 +737,10 @@ fn run(command: Command) -> (String, Outcome) {
             ("capture", subject.and_then(|subject| capture::capture(subject, crop, &output, overwrite)))
         }
         C::Windows => ("windows", capture::windows()),
-        C::Setup { remove, no_path, no_skill, no_mcp } => ("setup", editstudio_cli::setup::setup(remove, !no_path, !no_skill, !no_mcp)),
+        C::Setup { remove, no_path, no_skill, no_mcp, codex_skill_descriptions, no_codex_skill_descriptions } => {
+            let codex = (codex_skill_descriptions || no_codex_skill_descriptions).then_some(codex_skill_descriptions);
+            ("setup", editstudio_cli::setup::setup(remove, !no_path, !no_skill, !no_mcp, codex))
+        }
         C::Doctor { ui } => ("doctor", rounds::doctor(ui.ui)),
         C::Mcp => unreachable!("main serves MCP before running commands"),
     };

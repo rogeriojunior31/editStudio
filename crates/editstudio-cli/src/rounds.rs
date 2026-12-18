@@ -811,6 +811,10 @@ pub fn doctor(ui: Option<PathBuf>) -> Outcome {
             _ => {}
         }
     }
+    let codex = crate::setup::codex_state();
+    if codex == "hidden" {
+        skill_problems.push(crate::setup::CODEX_HIDDEN.to_owned());
+    }
     if monitors.is_none() {
         problems.push("screen capture is unavailable in this environment");
     }
@@ -820,6 +824,7 @@ pub fn doctor(ui: Option<PathBuf>) -> Outcome {
         "ui": { "path": ui.as_ref().map(|u| &u.0), "source": ui.as_ref().map(|u| u.1), "found": ui_ok },
         "smartSelect": { "modelDownloaded": smart, "note": if smart { "ready" } else { "the app downloads the model (~45 MB) the first time it opens" } },
         "skill": { "path": skill_dir.map(|d| d.join("SKILL.md")), "installed": skill_state != "absent", "state": skill_state },
+        "codexSkillDescriptions": codex,
         "skills": skills.iter().map(|(agent, d, state)| json!({ "agent": agent, "path": d.join("SKILL.md"), "state": state })).collect::<Vec<_>>(),
         // The editstudio MCP server in the other installed agents (`editstudio setup` adds it).
         "mcp": std::env::current_exe().map(|exe| crate::mcp_clients::status(&exe)).unwrap_or_default(),
