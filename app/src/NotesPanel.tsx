@@ -17,11 +17,17 @@ type Props = {
 
 function Editor(props: { initial: string; placeholder: string; optional?: boolean; focus?: boolean; onSave(text: string): void; onCancel(): void }) {
   const [text, setText] = useState(props.initial);
+  const box = useRef<HTMLTextAreaElement>(null);
+  // Asked to take the keys (the note was clicked here): take them, keeping what is written.
+  const focus = props.focus ?? true;
+  useEffect(() => {
+    if (focus) box.current?.focus();
+  }, [focus]);
   return (
     <div onClick={(e) => e.stopPropagation()}>
       <textarea
+        ref={box}
         className="editor"
-        autoFocus={props.focus ?? true}
         value={text}
         placeholder={props.placeholder}
         onChange={(e) => setText(e.target.value)}
@@ -107,7 +113,8 @@ export function NotesPanel(props: Props) {
             aria-selected={n.id === selectedId}
             onClick={(e) => {
               e.stopPropagation();
-              fromPanel.current = true;
+              // Selecting another note: the effect below opens it and needs to know it came from here.
+              if (n.id !== selectedId) fromPanel.current = true;
               props.onSelect(n.id);
               setEditing(n.id);
               setTyping(true);
@@ -122,7 +129,7 @@ export function NotesPanel(props: Props) {
               </div>
               {editing === n.id ? (
                 <Editor
-                  key={`${n.id}${typing}`}
+                  key={n.id}
                   focus={typing}
                   initial={n.comment ?? ""}
                   optional={n.kind === "move"}

@@ -76,6 +76,13 @@ function clipRect(r: Rect, w: number, h: number): Rect {
   return { x, y, w: Math.max(0, Math.min(w, r.x + r.w) - x), h: Math.max(0, Math.min(h, r.y + r.h) - y) };
 }
 
+/** The part of r inside area. */
+function clipTo(r: Rect, area: Rect): Rect {
+  const x = Math.max(area.x, r.x);
+  const y = Math.max(area.y, r.y);
+  return { x, y, w: Math.max(0, Math.min(area.x + area.w, r.x + r.w) - x), h: Math.max(0, Math.min(area.y + area.h, r.y + r.h) - y) };
+}
+
 function resized(r: Rect, handle: string, dx: number, dy: number): Rect {
   let { x, y, w, h } = r;
   if (handle.includes("w")) {
@@ -166,11 +173,11 @@ function placedBounds(n: NewNote): Rect {
   return { x: 0, y: 0, w: 0, h: 0 };
 }
 
-/** A note moved by dx, dy, kept whole on the w x h page. */
-function shifted(n: NewNote, dx: number, dy: number, w: number, h: number): NewNote {
+/** A note moved by dx, dy, kept whole inside area (the page, or the frame the player shows). */
+function shifted(n: NewNote, dx: number, dy: number, area: Rect): NewNote {
   const b = placedBounds(n);
-  dx = Math.max(-b.x, Math.min(w - b.x - b.w, dx));
-  dy = Math.max(-b.y, Math.min(h - b.y - b.h, dy));
+  dx = Math.max(area.x - b.x, Math.min(area.x + area.w - b.x - b.w, dx));
+  dy = Math.max(area.y - b.y, Math.min(area.y + area.h - b.y - b.h, dy));
   const by = (p: XY): XY => ({ x: p.x + dx, y: p.y + dy });
   if (n.kind === "point") return { kind: "point", at: by(n.at) };
   if (n.kind === "rect") return { kind: "rect", rect: { ...n.rect, x: n.rect.x + dx, y: n.rect.y + dy } };
@@ -248,12 +255,14 @@ export function Canvas(props: Props) {
   const wanted = useRef<{ key: string; id: string; at: XY } | null>(null);
   const editor = useRef<HTMLTextAreaElement>(null);
   // Arrow keys nudge the selected note; the steps add up and are saved together once they stop.
-  const [nudge, setNudge] = useState<{ id: string; dx: number; dy: number } | null>(null);
+  // A nudge keeps where it started and how to save it, so it can still be saved after leaving the page.
+  type Nudge = { id: string; page: string; base: NewNote; area: Rect; save: Props["placeNote"]; dx: number; dy: number };
+  const [nudge, setNudge] = useState<Nudge | null>(null);
   const nudgeTimer = useRef<number | undefined>(undefined);
+  const saving = useRef(false);
   // A note just put somewhere else shows there until the project says so.
   const [settling, setSettling] = useState<{ id: string; note: NewNote } | null>(null);
-  const latest = useRef({ props, nudge });
-  latest.current = { props, nudge };
+  const latest = useRef({ props, nudge, area: { x: 0, y: 0, w: 0, h: 0 } as Rect });
 
   // Coming back to the window while writing a comment: keep writing it, rather
   // than have the next letters switch tools.
@@ -344,8 +353,12 @@ export function Canvas(props: Props) {
     setPending(null);
     setSelRect(null);
     setMode({ type: "idle" });
+    // Steps not saved yet still count: save them on the page they were made on.
+    window.clearTimeout(nudgeTimer.current);
+    const n = latest.current.nudge;
+    if (n && n.page !== page.id && (n.dx || n.dy)) void n.save(n.id, shifted(n.base, n.dx, n.dy, n.area));
     setNudge(null);
-  }, [page.id]);
+  }, [page.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => props.onZoom(Math.round(view.scale * page.pixelRatio * 100)), [view.scale, page.pixelRatio]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -459,11 +472,14 @@ export function Canvas(props: Props) {
   }
 
   /** Saves a note's new place; asks first when it now half covers a moved block. */
-  async function place(id: string, note: NewNote) {
+  async function place(id: string, note: NewNote, save = latest.current.props.placeNote) {
+    const on = latest.current.props.page.id;
     setSettling({ id, note });
-    const error = await latest.current.props.placeNote(id, note);
+    saving.current = true;
+    const error = await save(id, note).finally(() => (saving.current = false));
     setSettling(null);
-    if (error?.code !== "parent_unconfirmed") return;
+    // The question belongs to the page the note is on: after leaving it, the note stays where it was.
+    if (error?.code !== "parent_unconfirmed" || latest.current.props.page.id !== on) return;
     const n = latest.current.props.page.notes.find((x) => x.id === id);
     const b = placedBounds(note);
     const overlapping = latest.current.props.page.notes.find((x) => x.kind === "move");
@@ -472,15 +488,19 @@ export function Canvas(props: Props) {
 
   function commitNudge() {
     const n = latest.current.nudge;
-    const { page } = latest.current.props;
-    const note = n && page.notes.find((x) => x.id === n.id);
-    const base = note ? asNewNote(note) : null;
-    if (!n || !base || (!n.dx && !n.dy)) return setNudge(null);
-    void place(n.id, shifted(base, n.dx, n.dy, page.size.w, page.size.h)).then(() =>
-      // Keys pressed while it was saving still count.
+    if (!n || (!n.dx && !n.dy)) return setNudge(null);
+    // One save at a time: steps made meanwhile wait for the next one.
+    if (saving.current) {
+      window.clearTimeout(nudgeTimer.current);
+      nudgeTimer.current = window.setTimeout(commitNudge, 200);
+      return;
+    }
+    const to = shifted(n.base, n.dx, n.dy, n.area);
+    void place(n.id, to, n.save).then(() =>
+      // Keys pressed while it was saving still count, from where it was saved.
       setNudge((prev) => {
-        if (!prev || prev.id !== n.id) return prev;
-        const left = { ...prev, dx: prev.dx - n.dx, dy: prev.dy - n.dy };
+        if (!prev || prev.id !== n.id || prev.page !== n.page) return prev;
+        const left = { ...prev, base: to, dx: prev.dx - n.dx, dy: prev.dy - n.dy };
         return left.dx || left.dy ? left : null;
       }),
     );
@@ -488,24 +508,39 @@ export function Canvas(props: Props) {
 
   const selectedNote = page.notes.find((n) => n.id === props.selectedId);
   const placeable = selectedNote && asNewNote(selectedNote) ? selectedNote.id : null;
+  // Where a note may go: the page, or in the player the frame shown.
+  const area: Rect = frame ?? { x: 0, y: 0, w: page.size.w, h: page.size.h };
+  const onFrame = !frame || (!!placeable && visibleNotes.some((n) => n.id === placeable));
+  const nudgeable = placeable && !pending && tool !== "move" && compare !== "slider" && onFrame ? placeable : null;
+  latest.current = { props, nudge, area };
   useEffect(() => {
-    if (!placeable || pending) return;
+    if (!nudgeable) return;
+    const placeable = nudgeable;
     const key = (e: KeyboardEvent) => {
       const step = ARROW_KEYS[e.key];
       const typing = e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement;
       if (!step || typing || e.ctrlKey || e.metaKey || e.altKey) return;
       e.preventDefault();
       const k = e.shiftKey ? 10 : 1;
-      setNudge((prev) => {
-        const base = prev?.id === placeable ? prev : { id: placeable, dx: 0, dy: 0 };
-        return { ...base, dx: base.dx + step[0] * k, dy: base.dy + step[1] * k };
+      const { props: now, nudge: prev } = latest.current;
+      if (prev && prev.id !== placeable && (prev.dx || prev.dy)) {
+        // Another note's steps are waiting: save them first.
+        if (saving.current) return;
+        commitNudge();
+      }
+      const note = now.page.notes.find((x) => x.id === placeable);
+      const shape = note && asNewNote(note);
+      if (!shape) return;
+      setNudge((p) => {
+        const from = p?.id === placeable && p.page === now.page.id ? p : { id: placeable, page: now.page.id, base: shape, area: latest.current.area, save: now.placeNote, dx: 0, dy: 0 };
+        return { ...from, dx: from.dx + step[0] * k, dy: from.dy + step[1] * k };
       });
       window.clearTimeout(nudgeTimer.current);
       nudgeTimer.current = window.setTimeout(commitNudge, 400);
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [placeable, pending]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [nudgeable]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function onReshapeDown(e: React.PointerEvent, id: string, handle: string) {
     e.stopPropagation();
@@ -615,7 +650,9 @@ export function Canvas(props: Props) {
       let r = clipRect(fromCorners(m.a, m.b), page.size.w, page.size.h);
       if (r.w < 4 || r.h < 4) return;
       // In Select region a loose box snaps to what it surrounds; Alt keeps it exact.
-      const snapped = tool === "region" && !e.altKey ? await props.snapRect(r) : null;
+      // Snapped only when it found something inside: the same box back is the person's own.
+      const found = tool === "region" && !e.altKey ? await props.snapRect(r) : null;
+      const snapped = found && !same(found, r) ? found : null;
       if (snapped) r = snapped;
       open({ kind: "rect", rect: r, picked: snapped ? "snapped" : undefined }, { x: r.x, y: r.y + r.h }, t("kind.region"));
     } else if (m.type === "arrow") {
@@ -695,25 +732,23 @@ export function Canvas(props: Props) {
     };
     if (mode.type === "pin" && mode.moved) {
       const b = baseOf(mode.id);
-      return b && { id: mode.id, note: shifted(b, mode.now.x - mode.start.x, mode.now.y - mode.start.y, page.size.w, page.size.h) };
+      return b && { id: mode.id, note: shifted(b, mode.now.x - mode.start.x, mode.now.y - mode.start.y, area) };
     }
     if (mode.type === "reshape") {
       const b = baseOf(mode.id);
       if (b?.kind === "rect") {
-        const r = clipRect(resized(b.rect, mode.handle, mode.now.x - mode.start.x, mode.now.y - mode.start.y), page.size.w, page.size.h);
+        const r = clipTo(resized(b.rect, mode.handle, mode.now.x - mode.start.x, mode.now.y - mode.start.y), area);
         return { id: mode.id, note: { kind: "rect", rect: r } };
       }
-      if (b?.kind === "arrow") return { id: mode.id, note: mode.handle === "from" ? { ...b, from: clampIn(mode.now) } : { ...b, to: clampIn(mode.now) } };
+      const end = { x: Math.max(area.x, Math.min(area.x + area.w - 1, mode.now.x)), y: Math.max(area.y, Math.min(area.y + area.h - 1, mode.now.y)) };
+      if (b?.kind === "arrow") return { id: mode.id, note: mode.handle === "from" ? { ...b, from: end } : { ...b, to: end } };
       return null;
     }
-    if (nudge) {
-      const b = baseOf(nudge.id);
-      return b && { id: nudge.id, note: shifted(b, nudge.dx, nudge.dy, page.size.w, page.size.h) };
-    }
+    if (nudge && nudge.page === page.id) return { id: nudge.id, note: shifted(nudge.base, nudge.dx, nudge.dy, nudge.area) };
     return settling;
   })();
   const shown = shaping ? visibleNotes.map((n) => (n.id === shaping.id ? withShape(n, shaping.note) : n)) : visibleNotes;
-  const sel = placeable && !pending && tool !== "move" && compare !== "slider" ? shown.find((n) => n.id === placeable) : undefined;
+  const sel = nudgeable ? shown.find((n) => n.id === nudgeable) : undefined;
 
   const popoverAt = pending
     ? {
@@ -882,6 +917,7 @@ export function Canvas(props: Props) {
                 props.onSelect(n.id);
                 // Dragging the number puts the note somewhere else.
                 if (e.button !== 0 || pending || !asNewNote(n)) return;
+                setPlaying(false);
                 host.current!.setPointerCapture(e.pointerId);
                 const p = toImage(e.clientX, e.clientY);
                 setMode({ type: "pin", id: n.id, start: p, now: p, sx: e.clientX, sy: e.clientY, moved: false });

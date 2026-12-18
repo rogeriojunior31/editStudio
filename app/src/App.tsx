@@ -234,7 +234,8 @@ export function App() {
   // Screenshots the person brings in become pages after the one shown, and open.
   const pageRef = useRef(page);
   pageRef.current = page;
-  async function bring(call: () => Promise<{ project: Project; result?: { page?: { id: string } } }>) {
+  /** Adds a page; gives its id, so the next one can go after it. */
+  async function bring(call: () => Promise<{ project: Project; result?: { page?: { id: string } } }>): Promise<string | null> {
     try {
       const r = await call();
       show(r.project);
@@ -244,13 +245,16 @@ export function App() {
         setSelected(null);
         flash(t("pages.added", { page: r.project.pages.find((p) => p.id === id)?.title ?? id }));
       }
+      return id ?? null;
     } catch (e) {
       flash(asError(e).message);
+      return null;
     }
   }
   async function bringFiles(paths: string[]) {
-    // One after another, each after the one added before it.
-    for (const path of paths) await bring(() => api.addPageFile(path, pageRef.current?.id ?? null));
+    // One after another, each after the one added before it, so they keep their order.
+    let after = pageRef.current?.id ?? null;
+    for (const path of paths) after = (await bring(() => api.addPageFile(path, after))) ?? after;
   }
   async function pickImages() {
     const picked = await openDialog({ multiple: true, title: t("pages.add"), filters: [{ name: "Images", extensions: IMAGE_EXTENSIONS }] });

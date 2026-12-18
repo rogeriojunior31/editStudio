@@ -356,10 +356,10 @@ fn place_note(state: State<AppState>, page: String, id: String, note: NewNote, o
 
 /// A screenshot the person brings into the review becomes a new page after
 /// `after`. Its context says so (`addedBy: reviewer`) for the agent. Not
-/// undone with undo (no image is); the person removes it like any page.
+/// undone with undo (no image is, so it takes no undo step); the person
+/// removes it like any page.
 fn add_image(state: &AppState, file: &Path, title: String, after: Option<String>) -> Reply {
     let loaded = Loaded::from_file(file).map_err(fail)?;
-    let dir = state.open.lock().unwrap().as_ref().ok_or_else(none_open)?.dir.clone();
     let target = file.to_string_lossy().into_owned();
     let args = AddArgs {
         id: None,
@@ -372,22 +372,41 @@ fn add_image(state: &AppState, file: &Path, title: String, after: Option<String>
         option: None,
         last_review: None,
     };
-    edit(state, |r| rounds::add(&dir, r, &target, loaded.clone(), args.clone()))
+    let mut guard = state.open.lock().unwrap();
+    let open = guard.as_mut().ok_or_else(none_open)?;
+    let dir = open.dir.clone();
+    let change = |r: &mut Review| rounds::add(&dir, r, &target, loaded.clone(), args.clone());
+    let result = change(&mut open.review).map_err(fail)?;
+    match save(open, Some(&change)) {
+        Ok(Saved::Plain) => Ok(json!({ "result": result, "project": view(open) })),
+        Ok(Saved::Rebased(result)) => Ok(json!({ "result": result, "project": view(open), "reloaded": true })),
+        Err(e) => {
+            // Not saved: not in the review either.
+            if let Some(id) = result["page"]["id"].as_str() {
+                open.review.pages.retain(|p| p.id != id);
+            }
+            Err(e)
+        }
+    }
 }
 
-/// An image file dropped on the window or picked in the Pages panel.
-#[tauri::command]
+/// An image file dropped on the window or picked in the Pages panel. Off the
+/// window's thread: reading a big image and finding its regions takes a moment.
+#[tauri::command(async)]
 fn add_page_file(state: State<AppState>, path: PathBuf, after: Option<String>) -> Reply {
     let title = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "Image".into());
     add_image(&state, &path, title, after)
 }
 
 /// An image pasted into the window: its bytes, the page to add it after in the `after` header.
-#[tauri::command]
+#[tauri::command(async)]
 fn add_page_bytes(state: State<AppState>, request: tauri::ipc::Request<'_>) -> Reply {
     // Raw bytes, or, where the webview sends invoke bodies as JSON, the same
     // bytes as an array or as an object keyed by index (a serialized Uint8Array).
+    let too_big = || fail(Failure::invalid("the image is larger than 48 MiB"));
     let bytes: Vec<u8> = match request.body() {
+        tauri::ipc::InvokeBody::Json(Value::Array(items)) if items.len() as u64 > rounds::MAX_INPUT_BYTES => return Err(too_big()),
+        tauri::ipc::InvokeBody::Json(Value::Object(map)) if map.len() as u64 > rounds::MAX_INPUT_BYTES => return Err(too_big()),
         tauri::ipc::InvokeBody::Raw(bytes) => bytes.clone(),
         tauri::ipc::InvokeBody::Json(Value::Array(items)) => items.iter().filter_map(|v| v.as_u64().map(|b| b as u8)).collect(),
         tauri::ipc::InvokeBody::Json(Value::Object(map)) => {
@@ -399,7 +418,7 @@ fn add_page_bytes(state: State<AppState>, request: tauri::ipc::Request<'_>) -> R
     };
     let bytes = bytes.as_slice();
     if bytes.len() as u64 > rounds::MAX_INPUT_BYTES {
-        return Err(fail(Failure::invalid("the image is larger than 48 MiB")));
+        return Err(too_big());
     }
     let format = image::guess_format(bytes).map_err(|_| fail(Failure::invalid("the clipboard holds no image editStudio can read")))?;
     let after = request.headers().get("after").and_then(|v| v.to_str().ok()).map(str::to_owned);

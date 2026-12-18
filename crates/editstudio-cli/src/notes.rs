@@ -167,15 +167,17 @@ fn own(note: &mut Note, layout: Option<&editstudio_core::layout::LayoutState>, o
 /// block) with exactly those bounds when there is one, else smart select's
 /// object or a snapped box.
 fn picked_target(page: &Page, rect: Rect, how: Picked) -> Target {
-    let known = match &page.layout {
-        Some(layout) => layout
+    // Where the blocks are now first (a moved block is found where it went), then
+    // what the detector found, which the layout leaves out when too big or overlapping.
+    let grouped = page.layout.as_ref().and_then(|layout| {
+        layout
             .groups
             .iter()
             .filter(|g| g.origin != editstudio_core::layout::GroupOrigin::Canvas)
             .find(|g| aligned_rect(editstudio_core::layout::layout_bounds(layout, &g.id)) == rect)
-            .map(|g| Target { source: "layout".into(), ..Target::vision("layout-group", g.label.clone()) }),
-        None => page.candidates.iter().find(|c| c.bounds == rect).map(|c| c.target.clone()),
-    };
+            .map(|g| Target { source: "layout".into(), ..Target::vision("layout-group", g.label.clone()) })
+    });
+    let known = grouped.or_else(|| page.candidates.iter().find(|c| c.bounds == rect).map(|c| c.target.clone()));
     known.unwrap_or_else(|| match how {
         Picked::Object => Target::vision("smart-select", "Object"),
         Picked::Snapped => Target::vision("snap", "Snapped box"),

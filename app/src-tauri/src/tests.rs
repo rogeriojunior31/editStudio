@@ -150,6 +150,13 @@ fn an_image_the_person_brings_becomes_a_page_the_agent_knows_is_theirs() {
     assert_ne!(again["result"]["page"]["id"], added["result"]["page"]["id"], "each gets its own id");
     let missing = add_page_file(app.state(), dir.0.join("nope.png"), None).unwrap_err();
     assert_eq!(missing["code"], "not_found");
+
+    // Adding a page takes no undo step: undo right after takes back the note before it.
+    add_note(app.state(), Some("home".into()), point(10, 10), "Before the page".into(), None).unwrap();
+    add_page_file(app.state(), dir.0.join("Reference shot.png"), None).unwrap();
+    undo(app.state()).unwrap();
+    assert_eq!(note_count(&path), 0);
+    assert_eq!(on_disk(&path).pages.len(), 4, "the pages stay");
 }
 
 #[test]
