@@ -207,6 +207,16 @@ e me diga se falta alguma coisa. Quando funcionar, abra uma revisão da home do 
 no celular e no desktop para eu marcar.
 ```
 
+### Depois de instalar
+
+Não há nada para configurar à mão. São cinco conferências, a maioria uma vez só:
+
+1. **Abra um terminal novo** para ele ver o PATH novo e rode `editstudio doctor`. Ele deve mostrar `"ok": true`; o que faltar aparece em `problems`, com o que fazer.
+2. **Reinicie seus agentes** (Claude Code, Codex, Antigravity, Cursor...). Eles leem skills e servidores MCP ao iniciar, então um que já estava aberto ainda não conhece o editStudio.
+3. **Quem usa Codex:** o instalador não consegue fazer a pergunta da nota acima, então rode `editstudio setup --codex-skill-descriptions` uma vez. Sem isso, o Codex só usa o editStudio quando você escreve `$editstudio`.
+4. **Instalou um agente depois?** Rode `editstudio setup` de novo: ele adiciona a skill e o servidor MCP ao novo e deixa o resto como estava.
+5. **Teste.** Peça ao seu agente algo como *"abra uma revisão no editStudio da página inicial no celular e no desktop"*. Na primeira vez que a janela de revisão abre, ela baixa o modelo da seleção inteligente (cerca de 45 MB); o resto funciona enquanto isso. Se o SmartScreen avisar na primeira execução, veja a nota em [Instalação](#instalação).
+
 ### Atualizar
 
 O `editstudio update` descobre como o editStudio foi instalado e atualiza do mesmo jeito: pelo instalador ou pelo zip portátil (baixa a versão nova e confere o SHA-256), pelo Scoop (`scoop update editstudio`) ou pelo Cargo (`cargo install editstudio --locked`). Os arquivos novos entram assim que todas as janelas e comandos do editStudio fecham; o log fica em `%TEMP%\editstudio-update.log`. Uma cópia compilada de um clone mostra o comando em vez disso (`git pull` e depois `scripts\install.ps1`). `editstudio update --check` só diz se saiu versão nova, o `editstudio doctor` lista isso em `problems` e a janela de revisão oferece na barra de status. Defina `EDITSTUDIO_NO_UPDATE_CHECK=1` para nunca consultar o GitHub.

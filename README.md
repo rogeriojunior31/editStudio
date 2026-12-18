@@ -207,6 +207,16 @@ and tell me if anything is missing. When it works, open a review of our app's ho
 on mobile and desktop so I can mark it up.
 ```
 
+### After installing
+
+Nothing to configure by hand. Five checks, most of them once:
+
+1. **Open a new terminal** so it sees the new PATH, and run `editstudio doctor`. It should print `"ok": true`; anything missing is listed under `problems`, with what to do.
+2. **Restart your agents** (Claude Code, Codex, Antigravity, Cursor...). They read skills and MCP servers when they start, so one that was already open does not know editStudio yet.
+3. **Codex users:** the installer cannot ask the question from the note above, so run `editstudio setup --codex-skill-descriptions` once. Otherwise Codex only uses editStudio when you write `$editstudio`.
+4. **Installed an agent later?** Run `editstudio setup` again: it adds the skill and the MCP server to the new one and leaves the rest as it was.
+5. **Try it.** Ask your agent something like *"open an editStudio review of the home page on mobile and desktop"*. The first time the review window opens, it downloads the smart select model (about 45 MB); everything else works meanwhile. If SmartScreen warns on the first run, see the note in [Install](#install).
+
 ### Updating
 
 `editstudio update` finds out how editStudio was installed and updates it the same way: the installer or the portable zip (it downloads the new release and checks its SHA-256), Scoop (`scoop update editstudio`) or Cargo (`cargo install editstudio --locked`). The new files go in as soon as every editStudio window and command has closed; the log is `%TEMP%\editstudio-update.log`. A copy built from a clone prints its command instead (`git pull`, then `scripts\install.ps1`). `editstudio update --check` only tells whether a new version is out, `editstudio doctor` lists it under `problems`, and the review window offers it in its status bar. Set `EDITSTUDIO_NO_UPDATE_CHECK=1` to never ask GitHub.
