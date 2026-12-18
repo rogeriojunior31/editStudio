@@ -904,6 +904,31 @@ button.page-url:hover .page-url-open {
 .statusbar .num {
   color: var(--text-2);
 }
+.update-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--accent-soft);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+.update-chip:hover:not(:disabled) {
+  background: var(--accent);
+}
+.update-chip:disabled {
+  background: transparent;
+  color: var(--text-2);
+  cursor: default;
+}
+.update-chip:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
 
 /* ---------- empty / done states ---------- */
 

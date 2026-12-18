@@ -95,7 +95,19 @@ export type NewNote =
 
 type Edit = { project: Project; result?: { note?: Note; page?: { id: string } }; reloaded?: boolean };
 
+export type UpdateStatus = {
+  version: string;
+  latest: string | null;
+  outdated: boolean;
+  install: { kind: "installer" | "portable" | "scoop" | "cargo" | "source" | "unknown"; dir: string };
+  /** How to update by hand. */
+  updateWith: string;
+};
+
 export const api = {
+  updateStatus: () => invoke<UpdateStatus>("update_status"),
+  /** False: this copy updates by hand (`updateWith`). */
+  updateNow: (version: string) => invoke<boolean>("update_now", { version }),
   launchPath: () => invoke<string | null>("launch_path"),
   open: (path: string) => invoke<Project>("open_project", { path }),
   poll: () => invoke<{ reloaded: boolean; project: Project; smart: Smart }>("poll"),

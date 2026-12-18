@@ -455,6 +455,21 @@ fn add_page_file(state: State<AppState>, path: PathBuf, after: Option<String>, n
     add_image(&state, &path, title, after, note_page.zip(note))
 }
 
+/// The latest release, and how this copy was installed (asks GitHub).
+#[tauri::command(async)]
+fn update_status() -> Value {
+    editstudio_cli::update::status()
+}
+
+/// Updates editStudio the way it was installed, as soon as this window and
+/// every editStudio command have closed. False: built from source or by hand,
+/// so `updateWith` is the way.
+#[tauri::command(async)]
+fn update_now(version: String) -> Result<bool, Value> {
+    let (dir, kind) = editstudio_cli::update::this_install().ok_or_else(|| json!({ "message": "no folder for this program" }))?;
+    editstudio_cli::update::start(&dir, &kind, &version).map_err(fail)
+}
+
 /// The note no longer points at an image (the image's page stays).
 #[tauri::command]
 fn detach_image(state: State<AppState>, page: String, id: String) -> Reply {
@@ -763,6 +778,8 @@ pub fn run() {
             rename_page,
             hide_area,
             detach_image,
+            update_status,
+            update_now,
             choose_option,
             move_block,
             snap_rect,

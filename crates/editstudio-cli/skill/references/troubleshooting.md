@@ -52,6 +52,9 @@ the sandbox.
 
 `editstudio doctor` reports the version, the review app (`ui`), the browser for
 web pages, screen capture, the skill and MCP registrations, and `problems`.
+When a problem says a newer editStudio is out, tell the person and offer to run
+`editstudio update` (or the command the problem names) after the round: the
+update waits for every editStudio window to close.
 When a problem says Codex lists skills by name only, ask the person before
 running `editstudio setup --codex-skill-descriptions`: it changes their Codex
 config for all their skills.

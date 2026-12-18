@@ -811,6 +811,15 @@ pub fn doctor(ui: Option<PathBuf>) -> Outcome {
             _ => {}
         }
     }
+    let update = crate::update::status();
+    if update["outdated"].as_bool() == Some(true) {
+        skill_problems.push(format!(
+            "editStudio {} is out (this is {}): run `{}`",
+            update["latest"].as_str().unwrap_or_default(),
+            env!("CARGO_PKG_VERSION"),
+            update["updateWith"].as_str().unwrap_or_default()
+        ));
+    }
     let codex = crate::setup::codex_state();
     if codex == "hidden" {
         skill_problems.push(crate::setup::CODEX_HIDDEN.to_owned());
@@ -824,6 +833,8 @@ pub fn doctor(ui: Option<PathBuf>) -> Outcome {
         "ui": { "path": ui.as_ref().map(|u| &u.0), "source": ui.as_ref().map(|u| u.1), "found": ui_ok },
         "smartSelect": { "modelDownloaded": smart, "note": if smart { "ready" } else { "the app downloads the model (~45 MB) the first time it opens" } },
         "skill": { "path": skill_dir.map(|d| d.join("SKILL.md")), "installed": skill_state != "absent", "state": skill_state },
+        // How this copy was installed, the latest release and how to update.
+        "update": update,
         "codexSkillDescriptions": codex,
         "skills": skills.iter().map(|(agent, d, state)| json!({ "agent": agent, "path": d.join("SKILL.md"), "state": state })).collect::<Vec<_>>(),
         // The editstudio MCP server in the other installed agents (`editstudio setup` adds it).

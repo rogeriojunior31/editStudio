@@ -378,6 +378,14 @@ enum Command {
     /// Serve the Model Context Protocol over stdin/stdout, for agents that use MCP tools
     /// (Claude Desktop, Cursor, VS Code, Codex...): start_review, wait_for_feedback, next_round...
     Mcp,
+    /// Update editStudio the way it was installed (installer, zip, Scoop, Cargo), once
+    /// every editStudio window and command has closed. A copy built from source prints
+    /// its command instead.
+    Update {
+        /// Only report whether a newer version is out, and how this copy updates.
+        #[arg(long)]
+        check: bool,
+    },
     /// Check the installation: review UI, agent skill, screen capture.
     Doctor {
         #[command(flatten)]
@@ -742,6 +750,7 @@ fn run(command: Command) -> (String, Outcome) {
             ("setup", editstudio_cli::setup::setup(remove, !no_path, !no_skill, !no_mcp, codex))
         }
         C::Doctor { ui } => ("doctor", rounds::doctor(ui.ui)),
+        C::Update { check } => ("update", editstudio_cli::update::update(check)),
         C::Mcp => unreachable!("main serves MCP before running commands"),
     };
     (name.to_owned(), result)

@@ -202,6 +202,10 @@ and tell me if anything is missing. When it works, open a review of our app's ho
 on mobile and desktop so I can mark it up.
 ```
 
+### Updating
+
+`editstudio update` finds out how editStudio was installed and updates it the same way: the installer or the portable zip (it downloads the new release and checks its SHA-256), Scoop (`scoop update editstudio`) or Cargo (`cargo install editstudio --locked`). The new files go in as soon as every editStudio window and command has closed; the log is `%TEMP%\editstudio-update.log`. A copy built from a clone prints its command instead (`git pull`, then `scripts\install.ps1`). `editstudio update --check` only tells whether a new version is out, `editstudio doctor` lists it under `problems`, and the review window offers it in its status bar. Set `EDITSTUDIO_NO_UPDATE_CHECK=1` to never ask GitHub.
+
 ## Other agents (MCP)
 
 Agents that use [MCP](https://modelcontextprotocol.io) tools instead of a terminal get the same rounds from `editstudio mcp`, a server built into the command, so there is nothing else to install. Its tools:

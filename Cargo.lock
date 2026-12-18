@@ -1056,8 +1056,10 @@ dependencies = [
  "editstudio-ocr",
  "image",
  "serde_json",
+ "sha2 0.10.9",
  "toml_edit",
  "tungstenite",
+ "ureq",
  "windows",
  "xcap",
 ]

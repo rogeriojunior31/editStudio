@@ -202,6 +202,10 @@ e me diga se falta alguma coisa. Quando funcionar, abra uma revisão da home do 
 no celular e no desktop para eu marcar.
 ```
 
+### Atualizar
+
+O `editstudio update` descobre como o editStudio foi instalado e atualiza do mesmo jeito: pelo instalador ou pelo zip portátil (baixa a versão nova e confere o SHA-256), pelo Scoop (`scoop update editstudio`) ou pelo Cargo (`cargo install editstudio --locked`). Os arquivos novos entram assim que todas as janelas e comandos do editStudio fecham; o log fica em `%TEMP%\editstudio-update.log`. Uma cópia compilada de um clone mostra o comando em vez disso (`git pull` e depois `scripts\install.ps1`). `editstudio update --check` só diz se saiu versão nova, o `editstudio doctor` lista isso em `problems` e a janela de revisão oferece na barra de status. Defina `EDITSTUDIO_NO_UPDATE_CHECK=1` para nunca consultar o GitHub.
+
 ## Outros agentes (MCP)
 
 Agentes que usam ferramentas [MCP](https://modelcontextprotocol.io) em vez de um terminal fazem as mesmas rodadas com `editstudio mcp`, um servidor que já vem no comando, então não há nada a mais para instalar. As ferramentas:

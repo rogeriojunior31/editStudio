@@ -8,4 +8,5 @@ pub mod notes;
 pub mod out;
 pub mod rounds;
 pub mod setup;
+pub mod update;
 pub mod web;

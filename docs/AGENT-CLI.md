@@ -26,6 +26,7 @@ included (`--pretty` indents it). Only `--help` and `--version` print text.
 | 5 | `project_locked`, `conflict` | Another process held the project for 30 s / changed it underneath (retry the command) |
 | 6 | `cancelled` | The person cancelled: there is no feedback |
 | 7 | `timeout` | Nobody finished in time: the session expired, there is no feedback |
+| 8 | `update_failed` | `update` could not reach the releases, or a download did not match its SHA-256: nothing was installed |
 | 9 | `not_exportable` | The review is not ready; `error.issues` lists `{reason, pageId, noteId}` |
 
 ## Commands
@@ -59,7 +60,8 @@ included (`--pretty` indents it). Only `--help` and `--version` print text.
 | `open <project> [--ui EXE]` | Open the UI without a session (the person keeps working). `review` and `open` reuse a window already showing the project (`alreadyOpen: true`): it follows the project and comes forward for a new round. |
 | `export <project> --output <new>` | Export the saved project as feedback now. |
 | `submit`, `cancel <project>` | For UIs: finish or cancel the open session. |
-| `doctor` | Version, review UI, installed skill, MCP client registrations (`mcp[]`), screen capture, with `problems`. |
+| `doctor` | Version, review UI, installed skill, MCP client registrations (`mcp[]`), screen capture, `update` (as `update --check`), with `problems`. |
+| `update [--check]` | Updates editStudio the way it was installed. `install.kind`: `installer`, `portable`, `scoop`, `cargo`, `source` (a clone: never run, `updateWith` is its command) or `unknown`; `latest`, `outdated`, `updateWith`. `state`: `current`, `available` (`--check`), `started` (the update runs once every editStudio window and command has closed; log in `%TEMP%\editstudio-update.log`) or `manual`. Asks GitHub for the latest release; `EDITSTUDIO_NO_UPDATE_CHECK` turns that off. |
 
 Commands that change a project run under its lock, so the agent and the UI never
 overwrite each other. `--pixel-ratio` (screenshot pixels per CSS/logical pixel,

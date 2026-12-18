@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { BoxSelect, EyeOff, ExternalLink, Globe, MoveUpRight, PenLine, Search as CommandIcon, Maximize, MousePointer2, Move, Redo2, Send, SquareDashedMousePointer, Undo2, CheckCircle2, FolderOpen } from "lucide-react";
+import { ArrowUpCircle, BoxSelect, EyeOff, ExternalLink, Globe, MoveUpRight, PenLine, Search as CommandIcon, Maximize, MousePointer2, Move, Redo2, Send, SquareDashedMousePointer, Undo2, CheckCircle2, FolderOpen } from "lucide-react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { api, asError, type ApiError, type NewNote, type Project, type Rect, type Smart, type XY } from "./api";
+import { api, asError, type ApiError, type NewNote, type Project, type Rect, type Smart, type UpdateStatus, type XY } from "./api";
 import { Canvas, type Compare, type Tool } from "./Canvas";
 import { CommandPalette, type Command } from "./CommandPalette";
 import { WindowControls } from "./WindowControls";
@@ -160,6 +160,30 @@ export function App() {
   useEffect(() => {
     api.launchPath().then((p) => (p ? openPath(p) : setLoading(false)));
   }, [openPath]);
+
+  // A newer editStudio: offered in the status bar, installed once the window closes.
+  const [update, setUpdate] = useState<UpdateStatus | null>(null);
+  const [updateQueued, setUpdateQueued] = useState(false);
+  useEffect(() => {
+    api.updateStatus().then((u) => u.outdated && setUpdate(u), () => {});
+  }, []);
+  const startUpdate = useCallback(() => {
+    if (!update?.latest) return;
+    const manual = () =>
+      navigator.clipboard.writeText(update.updateWith).then(
+        () => flash(t("update.copied")),
+        () => flash(update.updateWith),
+      );
+    if (update.install.kind === "source" || update.install.kind === "unknown") return void manual();
+    api.updateNow(update.latest).then(
+      (started) => {
+        if (!started) return void manual();
+        setUpdateQueued(true);
+        flash(t("update.started", { v: update.latest! }));
+      },
+      (e) => flash(t("update.failed", { e: asError(e).message })),
+    );
+  }, [update, flash]);
 
   // Follow the agent: new pages or notes it saved, and whether it still waits.
   useEffect(() => {
@@ -560,6 +584,21 @@ export function App() {
             : t(`smart.${smart.state}` as Key)}
         </span>
         <span className="spacer" />
+        {update?.latest && (
+          <button
+            className="update-chip"
+            disabled={updateQueued}
+            title={
+              update.install.kind === "source" || update.install.kind === "unknown"
+                ? t("update.titleManual", { v: update.latest, c: update.updateWith })
+                : t("update.title", { v: update.latest })
+            }
+            onClick={startUpdate}
+          >
+            <ArrowUpCircle size={12} />
+            {updateQueued ? t("update.queued") : t("update.available", { v: update.latest })}
+          </button>
+        )}
         <span>
           <kbd>Ctrl</kbd> + wheel zoom · <kbd>Space</kbd> drag to pan
         </span>
