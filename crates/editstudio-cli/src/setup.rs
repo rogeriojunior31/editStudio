@@ -1,6 +1,7 @@
 //! `editstudio setup`: makes an installed editStudio ready for agents (the
 //! installer runs it): the `editstudio` command on the user's PATH, the agent
-//! skill where Claude Code, Codex and Antigravity find it, and the MCP server
+//! skill where Claude Code finds it and in the shared Agent Skills folder
+//! (Codex, Antigravity CLI and desktop app), and the MCP server
 //! in the other installed clients (see mcp_clients). `--remove` undoes all three.
 
 use crate::out::{Failure, Outcome};
@@ -16,6 +17,7 @@ pub(crate) const SKILL_FILES: &[(&str, &str)] = &[
     ("references/fixing.md", include_str!("../skill/references/fixing.md")),
     ("references/options.md", include_str!("../skill/references/options.md")),
     ("references/troubleshooting.md", include_str!("../skill/references/troubleshooting.md")),
+    ("agents/openai.yaml", include_str!("../skill/agents/openai.yaml")),
 ];
 
 pub fn setup(remove: bool, path: bool, skill: bool, mcp: bool) -> Outcome {
@@ -53,25 +55,22 @@ pub fn setup(remove: bool, path: bool, skill: bool, mcp: bool) -> Outcome {
     }))
 }
 
-/// Where each agent finds the skill: Claude Code always (first); Codex and
-/// Antigravity (its CLI and desktop app share one folder) when installed.
+/// Where agents find the skill: Claude Code's folder always (first), and the
+/// user folder of the Agent Skills standard, ~/.agents/skills, which Codex and
+/// Antigravity (CLI and desktop app) read, when one of them is installed. One
+/// copy there: a second one would show twice.
 pub(crate) fn skill_dirs() -> Vec<(&'static str, PathBuf)> {
     let env = |k: &str| std::env::var_os(k).map(PathBuf::from);
     let Some(home) = env("USERPROFILE").or_else(|| env("HOME")) else {
         return Vec::new();
     };
-    let mut dirs = vec![("Claude Code", home.join(".claude").join("skills"))];
-    if let Some(codex) = env("CODEX_HOME").or_else(|| Some(home.join(".codex"))).filter(|d| d.is_dir()) {
-        dirs.push(("Codex", codex.join("skills")));
+    let mut dirs = vec![("Claude Code", home.join(".claude").join("skills").join("editstudio"))];
+    let codex = env("CODEX_HOME").unwrap_or_else(|| home.join(".codex")).is_dir();
+    let antigravity = ["config", "antigravity-cli", "antigravity"].iter().any(|d| home.join(".gemini").join(d).is_dir());
+    if codex || antigravity || home.join(".agents").join("skills").is_dir() {
+        dirs.push(("Codex and Antigravity", home.join(".agents").join("skills").join("editstudio")));
     }
-    let gemini = home.join(".gemini");
-    if gemini.join("config").is_dir() {
-        dirs.push(("Antigravity", gemini.join("config").join("skills")));
-    } else if gemini.join("antigravity").is_dir() {
-        // Before Antigravity moved its settings to ~/.gemini/config.
-        dirs.push(("Antigravity", gemini.join("antigravity").join("skills")));
-    }
-    dirs.into_iter().map(|(agent, d)| (agent, d.join("editstudio"))).collect()
+    dirs
 }
 
 /// Beside the skill: a fingerprint of the text setup wrote, so a later setup
@@ -164,6 +163,7 @@ fn remove_skill(dir: &Path, own: &Path) -> Result<&'static str, Failure> {
     let _ = std::fs::remove_file(dir.join(MARK));
     // The folders go too, unless the person put something else in them.
     let _ = std::fs::remove_dir(dir.join("references"));
+    let _ = std::fs::remove_dir(dir.join("agents"));
     let _ = std::fs::remove_dir(dir);
     Ok("removed")
 }
@@ -298,7 +298,7 @@ mod tests {
         }
         // Every file of the repository's skill is shipped.
         let mut found = Vec::new();
-        for dir in [repo.clone(), repo.join("references")] {
+        for dir in [repo.clone(), repo.join("references"), repo.join("agents")] {
             for entry in std::fs::read_dir(dir).unwrap().flatten().filter(|e| e.path().is_file()) {
                 found.push(entry.path().strip_prefix(&repo).unwrap().to_string_lossy().replace('\\', "/"));
             }

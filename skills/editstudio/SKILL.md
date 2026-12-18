@@ -1,6 +1,6 @@
 ---
 name: editstudio
-description: Visual review rounds with editStudio. The person marks up real screenshots (points, regions, arrows, moved blocks) and you change the code from their feedback. Use when the user wants to review, annotate or mark up pages, screens or UI before or after you change them, or hands you an editstudio feedback folder.
+description: Visual review rounds with editStudio. The person marks up real screenshots (points, regions, arrows, moved blocks) and you change the code from their feedback. Use when the user wants to review, annotate or mark up pages, screens or UI before or after you change them, or hands you an editstudio feedback folder. Not for changes with nothing to look at (logic, data, tests) or automated screenshot tests.
 ---
 
 # editStudio review rounds

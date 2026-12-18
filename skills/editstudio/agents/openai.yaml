@@ -1,0 +1,7 @@
+# Codex reads this beside SKILL.md: how the skill shows in its skill list.
+interface:
+  display_name: "editStudio"
+  short_description: "Visual review rounds: the person marks up screenshots, you fix the code"
+  default_prompt: "Open an editStudio review of the screens I'm changing so I can mark them up."
+policy:
+  allow_implicit_invocation: true

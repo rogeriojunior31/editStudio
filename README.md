@@ -188,7 +188,7 @@ scripts\install.ps1
 This installs:
 - the `editstudio` command;
 - the review app beside it;
-- the agent skill for Claude Code (`~/.claude/skills/editstudio`), and for Codex (`~/.codex/skills`) and Antigravity, CLI and desktop app (`~/.gemini/config/skills`), when they are installed.
+- the agent skill for Claude Code (`~/.claude/skills/editstudio`), and in the [Agent Skills](https://agentskills.io) user folder `~/.agents/skills`, which Codex and Antigravity (CLI and desktop app) read, when one of them is installed.
 
 Then it runs `editstudio doctor` to check everything. For another agent, use the [MCP server](#other-agents-mcp), copy `skills/editstudio` to wherever it looks for skills, or point it at [docs/AGENT-CLI.md](docs/AGENT-CLI.md).
 
