@@ -46,7 +46,8 @@ jobs:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
         run: |
           if (-not $env:CARGO_REGISTRY_TOKEN) { Write-Host "No CARGO_REGISTRY_TOKEN secret: skipping crates.io."; exit 0 }
-          cargo publish --workspace --locked
+          # --allow-dirty: the app crate ships the built frontend, which git ignores.
+          cargo publish --workspace --locked --allow-dirty
       # Scoop reads bucket/editstudio.json from main: point it at this release's
       # zip (package.ps1 wrote its version, URL and hash).
       - name: Update the Scoop manifest on main
