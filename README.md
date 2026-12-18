@@ -213,7 +213,7 @@ Agents that use [MCP](https://modelcontextprotocol.io) tools instead of a termin
 
 While the server runs, the window shows the agent as waiting, even between calls. If the client closes, the window shows it as disconnected and the person's work stays saved.
 
-`editstudio setup` (which the installer, Scoop and the one-line install run) adds it for you to the clients installed for your user: Claude Desktop, Cursor, Windsurf, VS Code and Codex. It only touches the `editstudio` entry, keeps everything else in the file, leaves an `editstudio` entry that runs something else alone, and `editstudio setup --remove` takes it out again. Restart the client afterwards; `editstudio doctor` lists where it is registered, and `--no-mcp` skips this step.
+`editstudio setup` (which the installer, Scoop and the one-line install run) adds it for you to the clients installed for your user: Claude Desktop, VS Code (and Insiders), Cursor, Windsurf, Codex, Cline, Roo Code and Kilo Code (in VS Code, Cursor, Windsurf or VSCodium), Gemini CLI, Qwen Code, Kiro, Amazon Q, LM Studio and Amp. It only touches the `editstudio` entry, keeps everything else in the file, leaves an `editstudio` entry that runs something else alone, and `editstudio setup --remove` takes it out again. Restart the client afterwards; `editstudio doctor` lists where it is registered, and `--no-mcp` skips this step.
 
 To add it by hand:
 

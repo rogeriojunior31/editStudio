@@ -1,7 +1,8 @@
 //! Registers `editstudio mcp` with the MCP clients installed for this user
-//! (Claude Desktop, Cursor, Windsurf, VS Code, Codex), so they find the
-//! server without hand-editing their config. Only the `editstudio` entry is
-//! touched; everything else in the file is kept.
+//! (Claude Desktop, VS Code, Cursor, Windsurf, Codex, Cline, Roo Code, Kilo
+//! Code, Gemini CLI, Qwen Code, Kiro, Amazon Q, LM Studio, Amp), so they find
+//! the server without hand-editing their config. Only the `editstudio` entry
+//! is touched; everything else in the file is kept.
 
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
@@ -18,7 +19,7 @@ enum Format {
 
 #[derive(Debug)]
 struct Client {
-    name: &'static str,
+    name: String,
     file: PathBuf,
     format: Format,
 }
@@ -30,29 +31,51 @@ fn clients() -> Vec<Client> {
     let env = |k: &str| std::env::var_os(k).map(PathBuf::from);
     let home = env("USERPROFILE").or_else(|| env("HOME"));
     let mut all = Vec::new();
+    let mut add = |name: &str, file: PathBuf, format: Format| all.push(Client { name: name.into(), file, format });
     if let Some(appdata) = env("APPDATA") {
-        all.push(Client { name: "Claude Desktop", file: appdata.join("Claude").join("claude_desktop_config.json"), format: MCP_SERVERS });
-        all.push(Client {
-            name: "VS Code",
-            file: appdata.join("Code").join("User").join("mcp.json"),
-            format: Format::Json { key: "servers", typed: true },
-        });
+        add("Claude Desktop", appdata.join("Claude").join("claude_desktop_config.json"), MCP_SERVERS);
+        for (editor, dir) in [("VS Code", "Code"), ("VS Code Insiders", "Code - Insiders")] {
+            add(editor, appdata.join(dir).join("User").join("mcp.json"), Format::Json { key: "servers", typed: true });
+        }
+        // Agents that are editor extensions keep their servers in the editor's storage.
+        for (editor, dir) in [
+            ("VS Code", "Code"),
+            ("VS Code Insiders", "Code - Insiders"),
+            ("Cursor", "Cursor"),
+            ("Windsurf", "Windsurf"),
+            ("VSCodium", "VSCodium"),
+        ] {
+            let storage = appdata.join(dir).join("User").join("globalStorage");
+            for (agent, extension, file) in [
+                ("Cline", "saoudrizwan.claude-dev", "cline_mcp_settings.json"),
+                ("Roo Code", "rooveterinaryinc.roo-cline", "mcp_settings.json"),
+                ("Kilo Code", "kilocode.kilo-code", "mcp_settings.json"),
+            ] {
+                add(&format!("{agent} ({editor})"), storage.join(extension).join("settings").join(file), MCP_SERVERS);
+            }
+        }
     }
     // Claude Desktop from the Microsoft Store keeps its config in its package folder.
     if let Some(packages) = env("LOCALAPPDATA").map(|l| l.join("Packages")) {
         for dir in std::fs::read_dir(packages).into_iter().flatten().flatten() {
             if dir.file_name().to_string_lossy().starts_with("Claude_") {
                 let file = dir.path().join("LocalCache").join("Roaming").join("Claude").join("claude_desktop_config.json");
-                all.push(Client { name: "Claude Desktop", file, format: MCP_SERVERS });
+                add("Claude Desktop", file, MCP_SERVERS);
             }
         }
     }
     if let Some(home) = &home {
-        all.push(Client { name: "Cursor", file: home.join(".cursor").join("mcp.json"), format: MCP_SERVERS });
-        all.push(Client { name: "Windsurf", file: home.join(".codeium").join("windsurf").join("mcp_config.json"), format: MCP_SERVERS });
+        add("Cursor", home.join(".cursor").join("mcp.json"), MCP_SERVERS);
+        add("Windsurf", home.join(".codeium").join("windsurf").join("mcp_config.json"), MCP_SERVERS);
+        add("Gemini CLI", home.join(".gemini").join("settings.json"), MCP_SERVERS);
+        add("Qwen Code", home.join(".qwen").join("settings.json"), MCP_SERVERS);
+        add("Kiro", home.join(".kiro").join("settings").join("mcp.json"), MCP_SERVERS);
+        add("Amazon Q", home.join(".aws").join("amazonq").join("mcp.json"), MCP_SERVERS);
+        add("LM Studio", home.join(".lmstudio").join("mcp.json"), MCP_SERVERS);
+        add("Amp", home.join(".config").join("amp").join("settings.json"), Format::Json { key: "amp.mcpServers", typed: false });
     }
     if let Some(codex) = env("CODEX_HOME").or_else(|| home.map(|h| h.join(".codex"))) {
-        all.push(Client { name: "Codex", file: codex.join("config.toml"), format: Format::Toml });
+        add("Codex", codex.join("config.toml"), Format::Toml);
     }
     all.retain(|c| c.file.parent().is_some_and(Path::is_dir));
     all
@@ -282,7 +305,7 @@ mod tests {
         if let Some(text) = text {
             std::fs::write(&file, text).unwrap();
         }
-        Client { name: "test", file, format }
+        Client { name: "test".into(), file, format }
     }
 
     fn text(c: &Client) -> String {
@@ -326,6 +349,17 @@ mod tests {
         let c = client("jsonc", MCP_SERVERS, Some("// mine\n{}"));
         assert!(update(&c, exe, false).unwrap_err().contains("by hand"));
         assert_eq!(text(&c), "// mine\n{}");
+    }
+
+    #[test]
+    fn amp_keeps_its_servers_under_a_dotted_setting() {
+        let amp = Format::Json { key: "amp.mcpServers", typed: false };
+        let c = client("amp", amp, Some(r#"{"amp.notifications.enabled": false}"#));
+        assert_eq!(update(&c, Path::new(EXE), false).unwrap(), "added");
+        let v: Value = serde_json::from_str(&text(&c)).unwrap();
+        assert_eq!(v["amp.mcpServers"]["editstudio"], json!({ "command": EXE, "args": ["mcp"] }));
+        assert_eq!(v["amp.notifications.enabled"], false);
+        assert!(v.get("amp").is_none(), "one setting named with dots, not nested objects");
     }
 
     #[test]
