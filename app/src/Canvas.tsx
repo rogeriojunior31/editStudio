@@ -489,14 +489,15 @@ export function Canvas(props: Props) {
         const found = await api.objectsAt(page.id, m.at.x, m.at.y).catch(() => null);
         target = found?.rects[found.best] ?? null;
       }
-      if (target) open({ kind: "rect", rect: target }, { x: target.x, y: target.y + target.h }, t("kind.region"));
+      if (target) open({ kind: "rect", rect: target, picked: "object" }, { x: target.x, y: target.y + target.h }, t("kind.region"));
       else open({ kind: "point", at: m.at }, m.at, t("kind.point"));
     } else if (m.type === "box") {
       let r = clipRect(fromCorners(m.a, m.b), page.size.w, page.size.h);
       if (r.w < 4 || r.h < 4) return;
       // In Select region a loose box snaps to what it surrounds; Alt keeps it exact.
-      if (tool === "region" && !e.altKey) r = (await props.snapRect(r)) ?? r;
-      open({ kind: "rect", rect: r }, { x: r.x, y: r.y + r.h }, t("kind.region"));
+      const snapped = tool === "region" && !e.altKey ? await props.snapRect(r) : null;
+      if (snapped) r = snapped;
+      open({ kind: "rect", rect: r, picked: snapped ? "snapped" : undefined }, { x: r.x, y: r.y + r.h }, t("kind.region"));
     } else if (m.type === "arrow") {
       // Too short to be an arrow: a slip of the mouse.
       if (Math.hypot(m.b.x - m.a.x, m.b.y - m.a.y) * view.scale < 12) return;

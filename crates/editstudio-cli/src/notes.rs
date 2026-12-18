@@ -15,6 +15,11 @@ use std::path::Path;
 pub enum Spot {
     Point(Point),
     Rect(Rect),
+    /// A region the review window picked for the person: hovered and clicked
+    /// (`how` is `object`, smart select's answer) or a loose box snapped to
+    /// what it surrounds (`snapped`). A region the engine detected keeps its
+    /// own label and method.
+    Picked(Rect, Picked),
     /// The detected region under this point; `level` 1 is the smallest, each
     /// step outwards is the next enclosing region (as the mouse wheel does).
     RegionAt(Point, usize),
@@ -23,6 +28,13 @@ pub enum Spot {
     Arrow(Point, Point),
     /// A freehand line through these points.
     Stroke(Vec<Point>),
+}
+
+/// How the review window found a picked region.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Picked {
+    Object,
+    Snapped,
 }
 
 /// Answer to "does this box belong to the moved block it overlaps?".
@@ -80,6 +92,25 @@ fn region_at(page: &Page, at: Point, level: usize) -> Result<(Rect, Target), Fai
         .get(level.saturating_sub(1))
         .cloned()
         .ok_or_else(|| Failure::invalid(format!("only {} regions at that point", options.len())).with("levels", levels))
+}
+
+/// What a region picked in the window is: the detected region (or moved
+/// block) with exactly those bounds when there is one, else smart select's
+/// object or a snapped box.
+fn picked_target(page: &Page, rect: Rect, how: Picked) -> Target {
+    let known = match &page.layout {
+        Some(layout) => layout
+            .groups
+            .iter()
+            .filter(|g| g.origin != editstudio_core::layout::GroupOrigin::Canvas)
+            .find(|g| aligned_rect(editstudio_core::layout::layout_bounds(layout, &g.id)) == rect)
+            .map(|g| Target { source: "layout".into(), ..Target::vision("layout-group", g.label.clone()) }),
+        None => page.candidates.iter().find(|c| c.bounds == rect).map(|c| c.target.clone()),
+    };
+    known.unwrap_or_else(|| match how {
+        Picked::Object => Target::vision("smart-select", "Object"),
+        Picked::Snapped => Target::vision("snap", "Snapped box"),
+    })
 }
 
 /// A freehand line kept on the page, without repeated points, and thinned to
@@ -261,6 +292,13 @@ pub fn add(review: &mut Review, page: Option<&str>, spot: Option<Spot>, text: &s
         Spot::RegionAt(at, level) => {
             let (rect, target) = region_at(page, at, level)?;
             (Shape::Rect { rect }, target)
+        }
+        Spot::Picked(rect, how) => {
+            let clipped = rect.intersect(&area);
+            if clipped.is_empty() {
+                return Err(Failure::invalid(format!("the rectangle is outside the {}x{} page", area.w, area.h)));
+            }
+            (Shape::Rect { rect: clipped }, picked_target(page, clipped, how))
         }
         Spot::WholePage => (Shape::Global, Target::manual()),
         Spot::Arrow(from, to) => {

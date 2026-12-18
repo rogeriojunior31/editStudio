@@ -2,7 +2,7 @@
 //! frontend calls them (minus the webview).
 
 use super::*;
-use editstudio_core::project::update_project;
+use editstudio_core::project::{update_project, ProjectError};
 use editstudio_core::session::start_session;
 use editstudio_core::Page;
 use image::{Rgba, RgbaImage};
@@ -91,7 +91,7 @@ fn a_box_half_over_a_moved_block_asks_whose_it_is() {
     open_project(app.state(), path.clone()).unwrap();
     move_block(app.state(), "home".into(), rect(20, 20, 120, 40), rect(150, 20, 120, 40), None).unwrap();
 
-    let half_over = || NewNote::Rect { rect: rect(120, 30, 60, 20) };
+    let half_over = || NewNote::Rect { rect: rect(120, 30, 60, 20), picked: None };
     let asked = add_note(app.state(), Some("home".into()), half_over(), "Align this".into(), None).unwrap_err();
     assert_eq!(asked["code"], "parent_unconfirmed");
     assert_eq!(note_count(&path), 1, "nothing is saved until the person answers");
@@ -99,6 +99,36 @@ fn a_box_half_over_a_moved_block_asks_whose_it_is() {
     let answered = add_note(app.state(), Some("home".into()), half_over(), "Align this".into(), Some("child".into())).unwrap();
     assert_eq!(answered["result"]["note"]["parent"]["state"], "child");
     assert_eq!(note_count(&path), 2);
+}
+
+#[test]
+fn a_region_the_window_picked_tells_the_agent_how_it_was_found() {
+    let dir = Dir::new("picked");
+    let path = project(&dir);
+    let app = app();
+    let detected = editstudio_core::Candidate::new(
+        editstudio_core::Rect::new(20, 20, 120, 40),
+        editstudio_core::Target::vision("color-region", "Color region"),
+    );
+    update_project(&path, |r| {
+        r.pages[0].candidates = vec![detected.clone()];
+        Ok::<_, ProjectError>(())
+    })
+    .unwrap();
+    open_project(app.state(), path.clone()).unwrap();
+    let b = detected.bounds;
+    let add = |r: Box4, picked: Option<&str>| {
+        let note = NewNote::Rect { rect: r, picked: picked.map(str::to_owned) };
+        add_note(app.state(), Some("home".into()), note, "This".into(), Some("standalone".into())).unwrap()["result"]["note"]["label"]
+            .clone()
+    };
+
+    assert_eq!(add(rect(b.x, b.y, b.w, b.h), Some("object")), detected.target.label.as_str(), "a detected region keeps its label");
+    assert_eq!(add(rect(200, 150, 30, 20), Some("object")), "Object");
+    assert_eq!(add(rect(200, 150, 30, 20), Some("snapped")), "Snapped box");
+    assert_eq!(add(rect(200, 150, 30, 20), None), Value::Null, "a box drawn by hand has no target");
+    let targets: Vec<String> = on_disk(&path).pages[0].notes.iter().map(|n| n.target.method.clone()).collect();
+    assert_eq!(targets[1..], ["smart-select", "snap", "user-selection"]);
 }
 
 #[test]

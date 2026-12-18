@@ -4,7 +4,7 @@
 //! the revision it was loaded at. When the agent changed the project meanwhile,
 //! the project is reloaded and the edit applied again (docs/UI-PROTOCOL.md).
 
-use editstudio_cli::notes::{self, Destination, Ownership, Source, Spot};
+use editstudio_cli::notes::{self, Destination, Ownership, Picked, Source, Spot};
 use editstudio_cli::out::{Failure, Outcome};
 use editstudio_core::layout::LayoutState;
 use editstudio_core::project::{load_project, save_project, ProjectError, PROJECT_FILE};
@@ -282,11 +282,26 @@ impl Box4 {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 enum NewNote {
-    Point { at: XY },
-    Rect { rect: Box4 },
-    Region { at: XY, level: usize },
-    Arrow { from: XY, to: XY },
-    Stroke { points: Vec<XY> },
+    Point {
+        at: XY,
+    },
+    Rect {
+        rect: Box4,
+        /// Set when the window picked the region for the person: `object` or `snapped`.
+        #[serde(default)]
+        picked: Option<String>,
+    },
+    Region {
+        at: XY,
+        level: usize,
+    },
+    Arrow {
+        from: XY,
+        to: XY,
+    },
+    Stroke {
+        points: Vec<XY>,
+    },
     Page,
     Review,
 }
@@ -301,7 +316,11 @@ fn add_note(state: State<AppState>, page: Option<String>, note: NewNote, comment
     edit(&state, |r| {
         let spot = match &note {
             NewNote::Point { at } => Some(Spot::Point(Point::new(at.x, at.y))),
-            NewNote::Rect { rect } => Some(Spot::Rect(rect.rect())),
+            NewNote::Rect { rect, picked } => Some(match picked.as_deref() {
+                Some("object") => Spot::Picked(rect.rect(), Picked::Object),
+                Some("snapped") => Spot::Picked(rect.rect(), Picked::Snapped),
+                _ => Spot::Rect(rect.rect()),
+            }),
             NewNote::Region { at, level } => Some(Spot::RegionAt(Point::new(at.x, at.y), *level)),
             NewNote::Arrow { from, to } => Some(Spot::Arrow(Point::new(from.x, from.y), Point::new(to.x, to.y))),
             NewNote::Stroke { points } => Some(Spot::Stroke(points.iter().map(|p| Point::new(p.x, p.y)).collect())),

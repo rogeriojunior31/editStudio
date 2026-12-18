@@ -82,8 +82,8 @@ export type ApiError = {
 
 export type NewNote =
   | { kind: "point"; at: XY }
-  | { kind: "rect"; rect: Rect }
-  | { kind: "region"; at: XY; level: number }
+  /** `picked`: the window found the region for the person (smart select's object, or a box snapped to its content). */
+  | { kind: "rect"; rect: Rect; picked?: "object" | "snapped" }
   | { kind: "arrow"; from: XY; to: XY }
   | { kind: "stroke"; points: XY[] }
   | { kind: "page" }
