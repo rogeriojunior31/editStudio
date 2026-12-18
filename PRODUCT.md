@@ -63,8 +63,8 @@ waiting agent (session, Finish/Cancel), not a standalone annotation tool.
 
 ## Brand Commitments
 
-Working name "editStudio". A port of the EditHere engine made with its author's
-permission; not affiliated with EditHere, and does not reuse its UI or branding.
+Working name "editStudio". Inspired by EditHere; not affiliated with EditHere, and
+does not reuse its UI or branding.
 
 ## Design References
 

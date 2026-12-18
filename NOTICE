@@ -1,7 +1,6 @@
-editStudio's engine (crates/editstudio-core) is a Rust port of parts of
-EditHere (https://github.com/Inginnng/EditHere) by Inginnng, made with the
-author's permission. editStudio is an independent project and is not
-affiliated with or endorsed by EditHere.
+editStudio was inspired by EditHere (https://github.com/Inginnng/EditHere)
+by Inginnng. editStudio is an independent project and is not affiliated with
+or endorsed by EditHere.
 
 Smart select downloads, on first use, MobileSAM exported to ONNX by Acly
 (https://huggingface.co/Acly/MobileSAM, MIT), from MobileSAM by Chaoning Zhang

@@ -66,12 +66,13 @@ A [skill do agente](skills/editstudio/SKILL.md) ensina o Claude Code, o Codex e 
 | **Arrow** | `A` | "Daqui para lá". |
 | **Draw** | `D` | Circule a coisa, à mão livre. |
 | **Move block** | `M` | Arraste ou redimensione uma parte da página até onde ela deveria estar. O próprio movimento é o pedido, com os dois retângulos no feedback. |
+| **Hide** | `H` | Arraste sobre dados privados (e-mails, chaves, nomes de clientes) para pixelar de vez. O agente nunca vê o que estava ali, só que foi escondido de propósito. |
 
 <p align="center">
   <img src="docs/images/review.png" width="860" alt="A janela de revisão do editStudio: print de um dashboard com seis notas numeradas (regiões, um ponto, um desenho, uma seta e um bloco movido), as páginas da revisão à esquerda e as notas à direita">
 </p>
 
-Tem também notas da página, notas da revisão inteira, desfazer e refazer e uma paleta de comandos (`Ctrl+K`). As notas nunca são desenhadas no print: o agente recebe o original limpo, uma cópia anotada e um recorte por nota.
+Uma nota pode levar uma imagem própria (anexe ou cole): uma referência, um mockup, "deixa parecido com isso". Tem também notas da página, notas da revisão inteira, cor e espessura da caneta nos desenhos, zoom (`Ctrl +`/`-`/`1`), desfazer e refazer e uma paleta de comandos (`Ctrl+K`). As notas nunca são desenhadas no print: o agente recebe o original limpo, uma cópia anotada e um recorte por nota.
 
 ### Páginas web, do jeito que o usuário vê
 
@@ -94,6 +95,10 @@ Quando o agente traz uma página de volta na rodada seguinte, a versão que voc�
 <p align="center">
   <img src="docs/images/compare.png" width="860" alt="Slider de antes e depois: o gráfico laranja antigo à esquerda, o roxo novo à direita, churn agora em vermelho">
 </p>
+
+### Opções lado a lado
+
+Peça ao agente duas ou três versões de uma tela e ele monta cada uma e abre todas como opções de uma escolha (`--choice "Layout do cabeçalho"`). Você compara lado a lado, escolhe uma, ou deixa uma nota numa delas dizendo por que nenhuma serve. O agente fica com a escolhida e descarta as outras.
 
 ### Sprite sheets e GIFs
 
@@ -157,7 +162,7 @@ Ela baixa o instalador mais recente, confere o SHA-256 e instala sem perguntas, 
 
 **Instalador.** Baixe `editStudio-<versão>-windows-x64-setup.exe` em [Releases](../../releases/latest) e execute. Não precisa de administrador. Ele instala o app de revisão e o comando `editstudio` para o seu usuário, coloca o comando no PATH, instala a skill do agente para Claude Code, Codex e Antigravity, adiciona o [servidor MCP](#outros-agentes-mcp) aos outros agentes que você tem instalados e adiciona o editStudio ao menu Iniciar. Para desinstalar, vá em *Configurações → Aplicativos*, o que desfaz tudo isso. Depois, num terminal novo: `editstudio doctor`.
 
-Os executáveis ainda não são assinados (veja a [política de assinatura](#política-de-assinatura-de-código)), então o SmartScreen do Windows pode avisar na primeira vez (*Mais informações → Executar assim mesmo*). O arquivo `.sha256` ao lado de cada download serve para conferir.
+Os executáveis **ainda não são assinados**: a assinatura pela SignPath Foundation foi pedida e ainda não está ativa (veja a [política de assinatura](#política-de-assinatura-de-código)). Até lá, o SmartScreen do Windows pode avisar na primeira vez (*Mais informações → Executar assim mesmo*). O arquivo `.sha256` ao lado de cada download serve para conferir, e a instalação de uma linha confere por você.
 
 **Scoop.**
 
@@ -219,7 +224,7 @@ Agentes que usam ferramentas [MCP](https://modelcontextprotocol.io) em vez de um
 
 Enquanto o servidor roda, a janela mostra o agente como esperando, inclusive entre as chamadas. Se o cliente fechar, a janela mostra o agente como desconectado, e o trabalho da pessoa continua salvo.
 
-O `editstudio setup` (que o instalador, o Scoop e a instalação de uma linha executam) adiciona o servidor sozinho nos clientes instalados para o seu usuário: Claude Desktop, Cursor, Windsurf, VS Code e Codex. Ele só mexe na entrada `editstudio`, mantém todo o resto do arquivo, não toca numa entrada `editstudio` que rode outra coisa, e `editstudio setup --remove` tira a entrada de novo. Depois, reinicie o cliente; o `editstudio doctor` lista onde ele está registrado, e `--no-mcp` pula essa etapa.
+O `editstudio setup` (que o instalador, o Scoop e a instalação de uma linha executam) adiciona o servidor sozinho nos clientes instalados para o seu usuário: Claude Desktop, VS Code (e Insiders), Cursor, Windsurf, Codex, Cline, Roo Code e Kilo Code (no VS Code, Cursor, Windsurf ou VSCodium), Antigravity, Qwen Code, Kiro, Amazon Q, LM Studio e Amp. Ele só mexe na entrada `editstudio`, mantém todo o resto do arquivo, não toca numa entrada `editstudio` que rode outra coisa, e `editstudio setup --remove` tira a entrada de novo. Depois, reinicie o cliente; o `editstudio doctor` lista onde ele está registrado, e `--no-mcp` pula essa etapa.
 
 Para adicionar à mão:
 
@@ -257,9 +262,11 @@ Enviar uma tag como `v0.2.0` (a versão do `Cargo.toml`) compila o instalador e 
 
 ## Política de assinatura de código
 
+> **Situação:** ainda não assinado. O projeto pediu a assinatura à SignPath Foundation; até ser aprovado, as releases saem sem assinatura. Quando a assinatura estiver ativa, toda release a partir daí é assinada como descrito abaixo.
+
 Assinatura de código gratuita fornecida pela [SignPath.io](https://about.signpath.io), certificado da [SignPath Foundation](https://signpath.org).
 
-- **O que é assinado:** só os arquivos da release para Windows (`editstudio.exe`, `editstudio-app.exe`, o instalador e os programas do zip portátil), gerados pelo [workflow de release](.github/workflows/release.yml) deste repositório a partir de um commit com tag deste repositório. Nada gerado em outro lugar é assinado.
+- **O que será assinado:** só os arquivos da release para Windows (`editstudio.exe`, `editstudio-app.exe`, o instalador e os programas do zip portátil), gerados pelo [workflow de release](.github/workflows/release.yml) deste repositório a partir de um commit com tag deste repositório. Nada gerado em outro lugar será assinado.
 - **Quem faz commits e revisa:** os [mantenedores](https://github.com/rogeriojunior31/editStudio/graphs/contributors) deste repositório. Toda mudança de outra pessoa é revisada por um mantenedor antes de entrar.
 - **Quem aprova:** o dono do repositório aprova cada pedido de assinatura de uma release.
 - **Contas:** todos com acesso de escrita usam autenticação em duas etapas no GitHub.
@@ -274,7 +281,7 @@ O editStudio não envia nada sobre você, suas capturas ou seu feedback para lug
 
 ## Créditos
 
-O motor do editStudio é um port em Rust de partes do [EditHere](https://github.com/Inginnng/EditHere), de Inginnng, feito com a permissão do autor. O editStudio é um projeto independente, sem vínculo com o EditHere nem endosso dele.
+O editStudio foi inspirado no [EditHere](https://github.com/Inginnng/EditHere), de Inginnng. O editStudio é um projeto independente, sem vínculo com o EditHere nem endosso dele.
 
 A seleção inteligente usa o [MobileSAM](https://github.com/ChaoningZhang/MobileSAM) (Apache-2.0), exportado para ONNX por [Acly](https://huggingface.co/Acly/MobileSAM) (MIT), baseado no Segment Anything da Meta AI. Veja o [NOTICE](NOTICE).
 

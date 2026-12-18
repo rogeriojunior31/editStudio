@@ -66,12 +66,13 @@ The [agent skill](skills/editstudio/SKILL.md) teaches Claude Code, Codex and Ant
 | **Arrow** | `A` | "From here to there". |
 | **Draw** | `D` | Circle the thing, freehand. |
 | **Move block** | `M` | Drag or resize part of the page to where it should be. The move itself is the request, with both rectangles in the feedback. |
+| **Hide** | `H` | Drag over private data (emails, keys, customer names) to pixelate it for good. The agent never sees what was there, only that it was hidden on purpose. |
 
 <p align="center">
   <img src="docs/images/review.png" width="860" alt="The editStudio review window: a dashboard screenshot with six numbered notes (regions, a point, a drawing, an arrow and a moved block), the pages of the review on the left and the notes on the right">
 </p>
 
-Plus page notes, review-wide notes, undo and redo, and a command palette (`Ctrl+K`). Notes are never drawn into the screenshot: the agent gets the clean original, an annotated copy and a close-up per note.
+A note can carry an image of its own (attach or paste one): a reference, a mockup, "make it look like this". Plus page notes, review-wide notes, a pen color and size for drawings, zoom (`Ctrl +`/`-`/`1`), undo and redo, and a command palette (`Ctrl+K`). Notes are never drawn into the screenshot: the agent gets the clean original, an annotated copy and a close-up per note.
 
 ### Web pages, the way users see them
 
@@ -94,6 +95,10 @@ When the agent brings a page back for the next round, the version you reviewed s
 <p align="center">
   <img src="docs/images/compare.png" width="860" alt="Before and after slider: the old orange chart on the left, the new purple chart on the right, churn now in red">
 </p>
+
+### Options side by side
+
+Ask the agent for two or three versions of a screen and it builds each one, then opens them as options of one choice (`--choice "Header layout"`). You compare them side by side, pick one, or leave a note on one saying why none fits. The agent keeps the winner and throws the others away.
 
 ### Sprite sheets and GIFs
 
@@ -157,7 +162,7 @@ It downloads the latest installer, checks its SHA-256 and installs it silently, 
 
 **Installer.** Download `editStudio-<version>-windows-x64-setup.exe` from [Releases](../../releases/latest) and run it. No admin rights needed. It installs the review app and the `editstudio` command for your user, puts the command on your PATH, installs the agent skill for Claude Code, Codex and Antigravity, adds the [MCP server](#other-agents-mcp) to the other agents you have installed and adds editStudio to the Start menu. Uninstall it from *Settings → Apps*, which undoes all of that. Then, in a new terminal: `editstudio doctor`.
 
-The executables are not signed yet (see the [code signing policy](#code-signing-policy)), so Windows SmartScreen may warn before the first run (*More info → Run anyway*). The `.sha256` file beside each download lets you check it.
+The executables are **not signed yet**: signing through SignPath Foundation has been requested and is not in place (see the [code signing policy](#code-signing-policy)). Until it is, Windows SmartScreen may warn before the first run (*More info → Run anyway*). The `.sha256` file beside each download lets you check it, and the one-line install checks it for you.
 
 **Scoop.**
 
@@ -257,9 +262,11 @@ Pushing a tag such as `v0.2.0` (the version in `Cargo.toml`) builds the installe
 
 ## Code signing policy
 
+> **Status:** not signed yet. The project has applied to SignPath Foundation; until it is approved, releases ship unsigned. Once signing is in place, every release from then on is signed as described below.
+
 Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
 
-- **What is signed:** only the Windows release files (`editstudio.exe`, `editstudio-app.exe`, the installer and the portable zip's programs), built by this repository's [release workflow](.github/workflows/release.yml) from a tagged commit of this repository. Nothing built elsewhere is signed.
+- **What will be signed:** only the Windows release files (`editstudio.exe`, `editstudio-app.exe`, the installer and the portable zip's programs), built by this repository's [release workflow](.github/workflows/release.yml) from a tagged commit of this repository. Nothing built elsewhere will be signed.
 - **Committers and reviewers:** the [maintainers](https://github.com/rogeriojunior31/editStudio/graphs/contributors) of this repository. Every change from someone else is reviewed by a maintainer before it is merged.
 - **Approvers:** the repository owner approves each signing request for a release.
 - **Accounts:** everyone with write access uses multi-factor authentication on GitHub.
@@ -274,7 +281,7 @@ editStudio sends nothing about you, your screenshots or your feedback anywhere: 
 
 ## Credits
 
-editStudio's engine is a Rust port of parts of [EditHere](https://github.com/Inginnng/EditHere) by Inginnng, made with the author's permission. editStudio is an independent project, not affiliated with or endorsed by EditHere.
+editStudio was inspired by [EditHere](https://github.com/Inginnng/EditHere) by Inginnng. editStudio is an independent project, not affiliated with or endorsed by EditHere.
 
 Smart select uses [MobileSAM](https://github.com/ChaoningZhang/MobileSAM) (Apache-2.0), exported to ONNX by [Acly](https://huggingface.co/Acly/MobileSAM) (MIT), built on Segment Anything by Meta AI. See [NOTICE](NOTICE).
 
