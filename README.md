@@ -52,7 +52,7 @@ agent: reads round-1/feedback.json, changes the code
 agent: editstudio recapture review                   ← same URLs, same devices: next round
 ```
 
-The [agent skill](skills/editstudio/SKILL.md) teaches Claude Code (or any agent that runs shell commands) to do this on its own. You say *"let me review the dashboard before you ship it"*; the agent captures, opens the review and applies what you marked.
+The [agent skill](skills/editstudio/SKILL.md) teaches Claude Code, Codex and Antigravity (or any agent that runs shell commands) to do this on its own. You say *"let me review the dashboard before you ship it"*; the agent captures, opens the review and applies what you marked.
 
 ## Features
 
@@ -155,7 +155,7 @@ irm https://github.com/rogeriojunior31/editStudio/releases/latest/download/insta
 
 It downloads the latest installer, checks its SHA-256 and installs it silently, as below; `editstudio` works in that terminal right away. To pick a version or folder, set `$env:EDITSTUDIO_VERSION` or `$env:EDITSTUDIO_DIR` first. Like any script piped from the web, you can [read it first](scripts/get.ps1).
 
-**Installer.** Download `editStudio-<version>-windows-x64-setup.exe` from [Releases](../../releases/latest) and run it. No admin rights needed. It installs the review app and the `editstudio` command for your user, puts the command on your PATH, installs the Claude Code skill, adds the [MCP server](#other-agents-mcp) to the other agents you have installed and adds editStudio to the Start menu. Uninstall it from *Settings → Apps*, which undoes all of that. Then, in a new terminal: `editstudio doctor`.
+**Installer.** Download `editStudio-<version>-windows-x64-setup.exe` from [Releases](../../releases/latest) and run it. No admin rights needed. It installs the review app and the `editstudio` command for your user, puts the command on your PATH, installs the agent skill for Claude Code, Codex and Antigravity, adds the [MCP server](#other-agents-mcp) to the other agents you have installed and adds editStudio to the Start menu. Uninstall it from *Settings → Apps*, which undoes all of that. Then, in a new terminal: `editstudio doctor`.
 
 The executables are not signed yet, so Windows SmartScreen may warn before the first run (*More info → Run anyway*). The `.sha256` file beside each download lets you check it.
 
@@ -188,7 +188,7 @@ scripts\install.ps1
 This installs:
 - the `editstudio` command;
 - the review app beside it;
-- the Claude Code skill (`~/.claude/skills/editstudio`).
+- the agent skill for Claude Code (`~/.claude/skills/editstudio`), and for Codex (`~/.codex/skills`) and Antigravity, CLI and desktop app (`~/.gemini/config/skills`), when they are installed.
 
 Then it runs `editstudio doctor` to check everything. For another agent, use the [MCP server](#other-agents-mcp), copy `skills/editstudio` to wherever it looks for skills, or point it at [docs/AGENT-CLI.md](docs/AGENT-CLI.md).
 
@@ -213,7 +213,7 @@ Agents that use [MCP](https://modelcontextprotocol.io) tools instead of a termin
 
 While the server runs, the window shows the agent as waiting, even between calls. If the client closes, the window shows it as disconnected and the person's work stays saved.
 
-`editstudio setup` (which the installer, Scoop and the one-line install run) adds it for you to the clients installed for your user: Claude Desktop, VS Code (and Insiders), Cursor, Windsurf, Codex, Cline, Roo Code and Kilo Code (in VS Code, Cursor, Windsurf or VSCodium), Gemini CLI, Qwen Code, Kiro, Amazon Q, LM Studio and Amp. It only touches the `editstudio` entry, keeps everything else in the file, leaves an `editstudio` entry that runs something else alone, and `editstudio setup --remove` takes it out again. Restart the client afterwards; `editstudio doctor` lists where it is registered, and `--no-mcp` skips this step.
+`editstudio setup` (which the installer, Scoop and the one-line install run) adds it for you to the clients installed for your user: Claude Desktop, VS Code (and Insiders), Cursor, Windsurf, Codex, Cline, Roo Code and Kilo Code (in VS Code, Cursor, Windsurf or VSCodium), Antigravity, Qwen Code, Kiro, Amazon Q, LM Studio and Amp. It only touches the `editstudio` entry, keeps everything else in the file, leaves an `editstudio` entry that runs something else alone, and `editstudio setup --remove` takes it out again. Restart the client afterwards; `editstudio doctor` lists where it is registered, and `--no-mcp` skips this step.
 
 To add it by hand:
 

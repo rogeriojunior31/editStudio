@@ -783,13 +783,15 @@ pub fn cancel(project: &Path) -> Outcome {
     Ok(json!({ "status": "cancelled", "session": session.id }))
 }
 
-fn home() -> Option<PathBuf> {
-    std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(PathBuf::from)
-}
-
 pub fn doctor(ui: Option<PathBuf>) -> Outcome {
-    let skill_dir = home().map(|h| h.join(".claude").join("skills").join("editstudio"));
-    let skill_state = skill_dir.as_deref().map_or("absent", crate::setup::skill_state);
+    let skills: Vec<(&str, PathBuf, &str)> = crate::setup::skill_dirs()
+        .into_iter()
+        .map(|(agent, d)| {
+            let state = crate::setup::skill_state(&d);
+            (agent, d, state)
+        })
+        .collect();
+    let (skill_dir, skill_state) = skills.first().map_or((None, "absent"), |(_, d, s)| (Some(d.clone()), *s));
     let monitors = xcap::Monitor::all().map(|m| m.len()).ok();
     let ui = resolve_ui(ui);
     let ui_ok = ui.as_ref().is_some_and(|(u, _)| u.is_file() || which(u));
@@ -801,10 +803,13 @@ pub fn doctor(ui: Option<PathBuf>) -> Outcome {
     } else if !ui_ok {
         problems.push("the configured review UI was not found");
     }
-    match skill_state {
-        "absent" => problems.push("the editstudio skill is not installed for Claude Code: run `editstudio setup`"),
-        "outdated" => problems.push("the editstudio skill is from another version: run `editstudio setup`"),
-        _ => {}
+    let mut skill_problems = Vec::new();
+    for (agent, _, state) in &skills {
+        match *state {
+            "absent" => skill_problems.push(format!("the editstudio skill is not installed for {agent}: run `editstudio setup`")),
+            "outdated" => skill_problems.push(format!("the editstudio skill for {agent} is from another version: run `editstudio setup`")),
+            _ => {}
+        }
     }
     if monitors.is_none() {
         problems.push("screen capture is unavailable in this environment");
@@ -815,12 +820,13 @@ pub fn doctor(ui: Option<PathBuf>) -> Outcome {
         "ui": { "path": ui.as_ref().map(|u| &u.0), "source": ui.as_ref().map(|u| u.1), "found": ui_ok },
         "smartSelect": { "modelDownloaded": smart, "note": if smart { "ready" } else { "the app downloads the model (~45 MB) the first time it opens" } },
         "skill": { "path": skill_dir.map(|d| d.join("SKILL.md")), "installed": skill_state != "absent", "state": skill_state },
+        "skills": skills.iter().map(|(agent, d, state)| json!({ "agent": agent, "path": d.join("SKILL.md"), "state": state })).collect::<Vec<_>>(),
         // The editstudio MCP server in the other installed agents (`editstudio setup` adds it).
         "mcp": std::env::current_exe().map(|exe| crate::mcp_clients::status(&exe)).unwrap_or_default(),
         "capture": { "available": monitors.is_some(), "monitors": monitors },
         // What `capture --url` loads pages in; null: pass --browser.
         "browser": crate::web::installed_browser(),
-        "problems": problems,
+        "problems": problems.iter().map(|p| p.to_string()).chain(skill_problems).collect::<Vec<_>>(),
     }))
 }
 

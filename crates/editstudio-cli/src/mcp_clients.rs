@@ -1,6 +1,6 @@
 //! Registers `editstudio mcp` with the MCP clients installed for this user
 //! (Claude Desktop, VS Code, Cursor, Windsurf, Codex, Cline, Roo Code, Kilo
-//! Code, Gemini CLI, Qwen Code, Kiro, Amazon Q, LM Studio, Amp), so they find
+//! Code, Antigravity, Qwen Code, Kiro, Amazon Q, LM Studio, Amp), so they find
 //! the server without hand-editing their config. Only the `editstudio` entry
 //! is touched; everything else in the file is kept.
 
@@ -67,7 +67,9 @@ fn clients() -> Vec<Client> {
     if let Some(home) = &home {
         add("Cursor", home.join(".cursor").join("mcp.json"), MCP_SERVERS);
         add("Windsurf", home.join(".codeium").join("windsurf").join("mcp_config.json"), MCP_SERVERS);
-        add("Gemini CLI", home.join(".gemini").join("settings.json"), MCP_SERVERS);
+        // Antigravity's CLI and desktop app share one config; older versions kept it in ~/.gemini/antigravity.
+        add("Antigravity", home.join(".gemini").join("config").join("mcp_config.json"), MCP_SERVERS);
+        add("Antigravity", home.join(".gemini").join("antigravity").join("mcp_config.json"), MCP_SERVERS);
         add("Qwen Code", home.join(".qwen").join("settings.json"), MCP_SERVERS);
         add("Kiro", home.join(".kiro").join("settings").join("mcp.json"), MCP_SERVERS);
         add("Amazon Q", home.join(".aws").join("amazonq").join("mcp.json"), MCP_SERVERS);

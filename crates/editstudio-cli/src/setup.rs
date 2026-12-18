@@ -1,8 +1,7 @@
 //! `editstudio setup`: makes an installed editStudio ready for agents (the
 //! installer runs it): the `editstudio` command on the user's PATH, the agent
-//! skill where Claude Code finds it, and the MCP server in the other installed
-//! clients (Claude Desktop, Cursor, Windsurf, VS Code, Codex). `--remove`
-//! undoes all three.
+//! skill where Claude Code, Codex and Antigravity find it, and the MCP server
+//! in the other installed clients (see mcp_clients). `--remove` undoes all three.
 
 use crate::out::{Failure, Outcome};
 use serde_json::json;
@@ -23,13 +22,15 @@ pub fn setup(remove: bool, path: bool, skill: bool, mcp: bool) -> Outcome {
     let exe = std::env::current_exe().map_err(|e| Failure::io(e.to_string()))?;
     let dir = exe.parent().ok_or_else(|| Failure::io("no folder for this executable"))?.to_path_buf();
     let path_state = if path { on_path(&dir, !remove)? } else { "skipped" };
-    let skill_dir = skill_dir();
-    let skill_state = match (&skill_dir, skill) {
-        (_, false) => "skipped",
-        (None, true) => "no home folder",
-        (Some(d), true) if remove => remove_skill(d, &dir)?,
-        (Some(d), true) => install_skill(d)?,
-    };
+    let mut skills = Vec::new();
+    for (agent, skill_dir) in skill_dirs() {
+        let state = match skill {
+            false => "skipped",
+            true if remove => remove_skill(&skill_dir, &dir)?,
+            true => install_skill(&skill_dir)?,
+        };
+        skills.push(json!({ "agent": agent, "dir": skill_dir, "state": state }));
+    }
     let clients = if mcp { crate::mcp_clients::register(&exe, remove) } else { Vec::new() };
     let changed: Vec<&str> =
         clients.iter().filter(|c| matches!(c["state"].as_str(), Some("added" | "updated"))).filter_map(|c| c["client"].as_str()).collect();
@@ -44,15 +45,33 @@ pub fn setup(remove: bool, path: bool, skill: bool, mcp: bool) -> Outcome {
     Ok(json!({
         "removed": remove,
         "path": { "dir": dir, "state": path_state },
-        "skill": { "dir": skill_dir, "state": skill_state },
+        // Claude Code's, as before; `skills` has every agent's.
+        "skill": skills.first().map_or(json!({ "dir": null, "state": "no home folder" }), |s| json!({ "dir": s["dir"], "state": s["state"] })),
+        "skills": skills,
         "mcp": if mcp { json!(clients) } else { json!("skipped") },
         "note": (!notes.is_empty()).then(|| notes.join(" ")),
     }))
 }
 
-fn skill_dir() -> Option<PathBuf> {
-    let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))?;
-    Some(PathBuf::from(home).join(".claude").join("skills").join("editstudio"))
+/// Where each agent finds the skill: Claude Code always (first); Codex and
+/// Antigravity (its CLI and desktop app share one folder) when installed.
+pub(crate) fn skill_dirs() -> Vec<(&'static str, PathBuf)> {
+    let env = |k: &str| std::env::var_os(k).map(PathBuf::from);
+    let Some(home) = env("USERPROFILE").or_else(|| env("HOME")) else {
+        return Vec::new();
+    };
+    let mut dirs = vec![("Claude Code", home.join(".claude").join("skills"))];
+    if let Some(codex) = env("CODEX_HOME").or_else(|| Some(home.join(".codex"))).filter(|d| d.is_dir()) {
+        dirs.push(("Codex", codex.join("skills")));
+    }
+    let gemini = home.join(".gemini");
+    if gemini.join("config").is_dir() {
+        dirs.push(("Antigravity", gemini.join("config").join("skills")));
+    } else if gemini.join("antigravity").is_dir() {
+        // Before Antigravity moved its settings to ~/.gemini/config.
+        dirs.push(("Antigravity", gemini.join("antigravity").join("skills")));
+    }
+    dirs.into_iter().map(|(agent, d)| (agent, d.join("editstudio"))).collect()
 }
 
 /// Beside the skill: a fingerprint of the text setup wrote, so a later setup
