@@ -6,7 +6,7 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 authors.workspace = true
-keywords = ["screenshot", "review", "ai-agents", "tauri", "annotation"]
+keywords = ["ai-agents", "mcp", "tauri", "screenshot", "review"]
 categories = ["development-tools", "gui"]
 readme = "README.md"
 # The built frontend (vite outDir) ships in the package, so `cargo install` needs no Node.

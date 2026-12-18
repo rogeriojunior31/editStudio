@@ -6,7 +6,7 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 authors.workspace = true
-keywords = ["screenshot", "review", "ai-agents", "claude", "cli"]
+keywords = ["ai-agents", "mcp", "claude", "screenshot", "review"]
 categories = ["command-line-utilities", "development-tools"]
 readme = "README.md"
 
