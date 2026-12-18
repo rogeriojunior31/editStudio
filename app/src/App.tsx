@@ -464,6 +464,8 @@ export function App() {
         onRestore={(id) => run(api.setPageRemoved(id, false))}
         onCompare={setComparing}
         onAdd={pickImages}
+        onMove={(id, before) => run(api.movePage(id, before))}
+        onRename={(id, title) => run(api.renamePage(id, title))}
       />
 
       {page.choice && (

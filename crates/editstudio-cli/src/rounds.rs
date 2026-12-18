@@ -515,6 +515,41 @@ pub fn set_removed(review: &mut Review, id: &str, removed: bool) -> Outcome {
     Ok(json!({ "page": id, "removed": removed }))
 }
 
+/// Puts a page before another, or last: the person ordering the review in the window.
+pub fn move_page(review: &mut Review, id: &str, before: Option<&str>) -> Outcome {
+    let from = page_index(review, Some(id))?;
+    if before == Some(id) {
+        return Ok(json!({ "page": id, "position": from + 1 }));
+    }
+    if let Some(b) = before {
+        page_index(review, Some(b))?;
+    }
+    let page = review.pages.remove(from);
+    let to = match before {
+        Some(b) => review.pages.iter().position(|p| p.id == b).expect("checked above"),
+        None => review.pages.len(),
+    };
+    review.pages.insert(to, page);
+    Ok(json!({ "page": id, "position": to + 1 }))
+}
+
+/// The longest page title kept.
+pub const MAX_TITLE_CHARS: usize = 200;
+
+/// Gives a page another title. Its id, which the agent uses, stays.
+pub fn rename_page(review: &mut Review, id: &str, title: &str) -> Outcome {
+    let index = page_index(review, Some(id))?;
+    let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
+    if title.is_empty() {
+        return Err(Failure::invalid("a page needs a title"));
+    }
+    if title.chars().count() > MAX_TITLE_CHARS {
+        return Err(Failure::invalid(format!("a title has at most {MAX_TITLE_CHARS} characters")));
+    }
+    review.pages[index].title = title.clone();
+    Ok(json!({ "page": id, "title": title }))
+}
+
 /// Picks the page's option of its choice (every page of that option; the other
 /// options are unpicked), or unpicks it: what the review window does.
 pub fn set_chosen(review: &mut Review, id: &str, chosen: bool) -> Outcome {

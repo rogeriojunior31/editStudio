@@ -206,3 +206,40 @@ fn finish_hands_the_feedback_to_the_waiting_agent() {
 
     assert_eq!(finish(app.state()).unwrap_err()["code"], "no_open_session");
 }
+
+#[test]
+fn the_person_orders_and_renames_pages_and_undo_takes_it_back() {
+    let dir = Dir::new("order");
+    let path = project(&dir);
+    for (id, title) in [("pricing", "Pricing"), ("about", "About")] {
+        update_project(&path, |r| {
+            let mut page = Page::new(RgbaImage::from_pixel(40, 30, Rgba([200, 200, 200, 255])), title);
+            page.id = id.into();
+            r.pages.push(page);
+            Ok::<_, ProjectError>(())
+        })
+        .unwrap();
+    }
+    let app = app();
+    open_project(app.state(), path.clone()).unwrap();
+    let order = || on_disk(&path).pages.iter().map(|p| p.id.clone()).collect::<Vec<_>>();
+
+    move_page(app.state(), "about".into(), Some("home".into())).unwrap();
+    assert_eq!(order(), ["about", "home", "pricing"]);
+    move_page(app.state(), "about".into(), None).unwrap();
+    assert_eq!(order(), ["home", "pricing", "about"]);
+    let missing = move_page(app.state(), "about".into(), Some("nope".into())).unwrap_err();
+    assert_eq!(missing["code"], "not_found");
+
+    rename_page(app.state(), "home".into(), "  Landing \n page ".into()).unwrap();
+    assert_eq!(on_disk(&path).pages[0].title, "Landing page");
+    assert_eq!(on_disk(&path).pages[0].id, "home", "the agent's id stays");
+    assert_eq!(rename_page(app.state(), "home".into(), "   ".into()).unwrap_err()["code"], "invalid_arguments");
+
+    undo(app.state()).unwrap();
+    assert_eq!(on_disk(&path).pages[0].title, "Home");
+    undo(app.state()).unwrap();
+    assert_eq!(order(), ["about", "home", "pricing"]);
+    redo(app.state()).unwrap();
+    assert_eq!(order(), ["home", "pricing", "about"]);
+}

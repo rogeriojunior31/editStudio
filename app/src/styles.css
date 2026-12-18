@@ -400,6 +400,45 @@ button.page-url:hover .page-url-open {
 .page-row {
   position: relative;
 }
+/* Ordering by drag: the page follows the pointer's place as a line where it would go. */
+.page-row[data-dragging] {
+  opacity: 0.45;
+}
+.pages .panel-body[data-dragging] .page-item {
+  cursor: grabbing;
+}
+[data-entry] {
+  position: relative;
+}
+[data-entry][data-drop]::before,
+.page-drop-end {
+  content: "";
+  display: block;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+[data-entry][data-drop]::before {
+  position: absolute;
+  left: 4px;
+  right: 4px;
+  top: -3px;
+}
+.page-drop-end {
+  margin: 0 4px;
+}
+.page-rename {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  color: var(--text);
+  background: var(--bg, #0d0d10);
+  border: 1px solid var(--accent);
+  border-radius: 5px;
+  padding: 1px 5px;
+  outline: none;
+}
 /* Over the thumbnail's corner, shown on hover or keyboard focus. */
 .page-remove {
   position: absolute;

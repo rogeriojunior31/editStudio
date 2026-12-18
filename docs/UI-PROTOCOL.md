@@ -47,7 +47,10 @@ have changed.
   setting it back to false restores it. At least one page stays in. Pages
   with the same `Page::choice` are options of one decision: picking one
   (`editstudio_cli::rounds::set_chosen`) unpicks the others, and export needs a
-  pick or a note on an option (`no_option_chosen`).
+  pick or a note on an option (`no_option_chosen`). The person may order the
+  pages (`rounds::move_page`; the feedback lists them in that order) and give
+  one another title (`rounds::rename_page`); a page keeps its id, which the
+  agent uses, and `recapture` keeps the title.
 - Save whenever you like with `save_project`; it returns the new revision: store
   it in `review.revision`. Saving never submits.
 - The agent may change the project meanwhile (a page replaced, a note added).

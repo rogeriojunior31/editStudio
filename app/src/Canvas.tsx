@@ -364,7 +364,7 @@ export function Canvas(props: Props) {
 
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
-      if (e.code === "Space" && !(e.target instanceof HTMLTextAreaElement)) setSpace(true);
+      if (e.code === "Space" && !(e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLInputElement)) setSpace(true);
       if (e.key === "Escape") {
         setPending(null);
         setSelRect(null);

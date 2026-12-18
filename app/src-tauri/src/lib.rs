@@ -26,8 +26,8 @@ use tauri::{Manager, State};
 
 const UNDO_DEPTH: usize = 100;
 
-/// What undo restores: every note and layout edit and which pages are in the
-/// review and which options are picked, never images.
+/// What undo restores: every note and layout edit, which pages are in the
+/// review, their order and titles, and which options are picked; never images.
 #[derive(Clone)]
 struct Snapshot {
     review_notes: Vec<String>,
@@ -38,6 +38,7 @@ struct Snapshot {
 #[derive(Clone)]
 struct PageSnapshot {
     id: String,
+    title: String,
     notes: Vec<Note>,
     layout: Option<LayoutState>,
     removed: bool,
@@ -53,6 +54,7 @@ impl Snapshot {
                 .iter()
                 .map(|p| PageSnapshot {
                     id: p.id.clone(),
+                    title: p.title.clone(),
                     notes: p.notes.clone(),
                     layout: p.layout.clone(),
                     removed: p.removed,
@@ -66,12 +68,27 @@ impl Snapshot {
         review.notes = self.review_notes.clone();
         for saved in &self.pages {
             if let Some(page) = review.page_mut(&saved.id) {
+                page.title = saved.title.clone();
                 page.notes = saved.notes.clone();
                 page.layout = saved.layout.clone();
                 page.removed = saved.removed;
                 page.chosen = saved.chosen;
             }
         }
+        // Back in the order they had; a page added since stays after the page it followed.
+        let mut rank = 0.0;
+        let mut keyed: Vec<(f64, Page)> = std::mem::take(&mut review.pages)
+            .into_iter()
+            .map(|page| {
+                rank = match self.pages.iter().position(|s| s.id == page.id) {
+                    Some(i) => i as f64,
+                    None => rank + 0.001,
+                };
+                (rank, page)
+            })
+            .collect();
+        keyed.sort_by(|a, b| a.0.total_cmp(&b.0));
+        review.pages = keyed.into_iter().map(|(_, p)| p).collect();
     }
 }
 
@@ -451,6 +468,16 @@ fn set_page_removed(state: State<AppState>, page: String, removed: bool) -> Repl
 }
 
 #[tauri::command]
+fn move_page(state: State<AppState>, page: String, before: Option<String>) -> Reply {
+    edit(&state, |r| editstudio_cli::rounds::move_page(r, &page, before.as_deref()))
+}
+
+#[tauri::command]
+fn rename_page(state: State<AppState>, page: String, title: String) -> Reply {
+    edit(&state, |r| editstudio_cli::rounds::rename_page(r, &page, &title))
+}
+
+#[tauri::command]
 fn choose_option(state: State<AppState>, page: String, chosen: bool) -> Reply {
     edit(&state, |r| editstudio_cli::rounds::set_chosen(r, &page, chosen))
 }
@@ -668,6 +695,8 @@ pub fn run() {
             edit_note,
             remove_note,
             set_page_removed,
+            move_page,
+            rename_page,
             choose_option,
             move_block,
             snap_rect,
