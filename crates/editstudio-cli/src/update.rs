@@ -69,7 +69,7 @@ pub(crate) fn detect(dir: &Path, cargo_home: Option<&Path>) -> Install {
         return match key {
             Some(k) if k.contains("(path+file:///") => {
                 let path = k.split("(path+file:///").nth(1).unwrap_or_default().trim_end_matches(')');
-                let crate_dir = PathBuf::from(percent_decoded(path));
+                let crate_dir = PathBuf::from(percent_decoded(path).replace('/', std::path::MAIN_SEPARATOR_STR));
                 // crates/editstudio-cli -> the repository.
                 Install::Source(crate_dir.parent().and_then(Path::parent).map_or(crate_dir.clone(), Path::to_path_buf))
             }
