@@ -1047,7 +1047,7 @@ checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
 
 [[package]]
 name = "editstudio"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -1066,7 +1066,7 @@ dependencies = [
 
 [[package]]
 name = "editstudio-app"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "editstudio",
  "editstudio-core",
@@ -1081,7 +1081,7 @@ dependencies = [
 
 [[package]]
 name = "editstudio-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "chrono",
  "image",
@@ -1092,7 +1092,7 @@ dependencies = [
 
 [[package]]
 name = "editstudio-ocr"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "image",
  "windows",
@@ -1100,7 +1100,7 @@ dependencies = [
 
 [[package]]
 name = "editstudio-segment"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "editstudio-core",
  "image",
